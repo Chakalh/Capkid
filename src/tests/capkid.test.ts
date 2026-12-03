@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createInitialCapKidData, DEFAULT_BLE_UUIDS } from '../data/schoolHolidays.ts';
+import { AuthService, MAX_PARENT_PIN_ATTEMPTS } from '../services/AuthService.ts';
+import { BleManagerService } from '../services/BleManagerService.ts';
+import { StorageService } from '../services/StorageService.ts';
+import { WatchNotificationService } from '../services/WatchNotificationService.ts';
+import type { UserProfile } from '../types/capkid.ts';
+
+test('AuthService verifies parent & child 4-digit PINs and rejects invalid PINs', () => {
+  const data = createInitialCapKidData();
+
+  assert.equal(AuthService.verifyPin('maman', '1234', data.parents, data.kids).success, true);
+  assert.equal(AuthService.verifyPin('papa', '5678', data.parents, data.kids).success, true);
+  assert.equal(AuthService.verifyPin('kid1', '0000', data.parents, data.kids).success, true);
+  assert.equal(AuthService.verifyPin('maman', '0000', data.parents, data.kids).success, false);
+  assert.equal(AuthService.validatePinFormat('12a4'), false);
+});
+
+test('AuthService enforces 5-attempt parent lockout requiring matching OAuth unlock', async () => {
+  const data = createInitialCapKidData();
+  let maman: UserProfile = {
+    ...data.parents.maman,
+    firebaseUid: 'uid_maman_999',
+    oauthEmail: 'maman@capkid.fr',
+  };
+
+  for (let i = 0; i < MAX_PARENT_PIN_ATTEMPTS; i += 1) {
+    maman = AuthService.applyFailedPinAttempt(maman);
+  }
+  assert.equal(maman.pinLockedOut, true);
+  assert.equal(maman.failedPinAttempts, 5);
+
+  // Even the valid PIN and biometrics must be rejected while pinLockedOut is true
+  const blockedPin = AuthService.verifyPin('maman', '1234', { ...data.parents, maman }, data.kids);
+  const blockedBio = await AuthService.verifyBiometric(maman, 'Face ID');
+  assert.equal(blockedPin.success, false);
+  assert.equal(blockedBio.success, false);
+
+  // Wrong OAuth user cannot unlock
+  const wrongOAuth = AuthService.verifyOAuthIdentityMatch(
+    maman,
+    'uid_intruder',
+    'other@capkid.fr',
+  );
+  assert.equal(wrongOAuth, false);
+
+  // Matching OAuth user unlocks cleanly
+  const goodOAuth = AuthService.verifyOAuthIdentityMatch(
+    maman,
+    'uid_maman_999',
+    'maman@capkid.fr',
+  );
+  assert.equal(goodOAuth, true);
+  const unlocked = AuthService.resetPinLockout(maman);
+  assert.equal(unlocked.pinLockedOut, false);
+  assert.equal(unlocked.failedPinAttempts, 0);
+});
+
+test('AuthService handles first-time OAuth2 onboarding state transition', () => {
+  const data = createInitialCapKidData();
+  data.parents.maman.firstLoginDone = false;
+
+  assert.equal(AuthService.requiresFirstTimeOAuth('maman', data.parents), true);
+  const linked = AuthService.completeOAuthLink(data.parents.maman, 'Google', {
+    uid: 'uid_maman_123',
+    email: 'maman@exemple.fr',
+    displayName: 'Maman',
+  });
+  assert.equal(linked.firstLoginDone, true);
+  assert.equal(linked.oauthProvider, 'Google');
+  assert.equal(linked.firebaseUid, 'uid_maman_123');
+  assert.equal(linked.oauthEmail, 'maman@exemple.fr');
+});
+
+test('StorageService encodes and decodes persisted family state cleanly', () => {
+  const data = createInitialCapKidData();
+  const encoded = StorageService.encodePayload(JSON.stringify(data));
+  const decoded = JSON.parse(StorageService.decodePayload(encoded));
+
+  assert.equal(decoded.settings.schoolZone, 'Zone B');
+  assert.equal(decoded.kids[0].name, 'Léo');
+});
+
+test('BleManagerService encodes GATT timer seconds, validates & exports UUIDs, and simulates INA219 telemetry', () => {
+  const bytes = BleManagerService.encodeSecondsPayload(1500);
+  const decodedSeconds = new DataView(bytes.buffer).getUint16(0, true);
+  assert.equal(decodedSeconds, 1500);
+
+  const haptic = BleManagerService.encodeHapticEffect(47);
+  assert.equal(haptic[0], 47);
+
+  const runningTelemetry = BleManagerService.computeSimulatedTelemetry(900, true, false);
+  assert.equal(runningTelemetry.motorState, 'STEPPING');
+  assert.ok(runningTelemetry.currentMa > 100);
+
+  const homingTelemetry = BleManagerService.computeSimulatedTelemetry(0, false, true);
+  assert.equal(homingTelemetry.motorState, 'HOMING_ITR8102');
+  assert.equal(homingTelemetry.opticalZeroReached, true);
+
+  assert.equal(BleManagerService.isValidUuid(DEFAULT_BLE_UUIDS.timerSetSeconds), true);
+  assert.equal(BleManagerService.isValidUuid('invalid-uuid'), false);
+  const dartCode = BleManagerService.generateDartBleUuidsFile(DEFAULT_BLE_UUIDS);
+  assert.ok(dartCode.includes('class CapKidBleUuids'));
+  assert.ok(dartCode.includes(DEFAULT_BLE_UUIDS.timerService));
+});
+
+test('WatchNotificationService builds privacy-filtered payloads and Garmin/Fitbit SDK envelopes', () => {
+  const data = createInitialCapKidData();
+
+  assert.equal(
+    WatchNotificationService.formatForPrivacy('Orthophoniste', '17:15', 'complet'),
+    'Orthophoniste — 17:15',
+  );
+  assert.equal(
+    WatchNotificationService.formatForPrivacy('Orthophoniste', '17:15', 'discret'),
+    'Orthophoniste',
+  );
+  assert.equal(
+    WatchNotificationService.formatForPrivacy('Orthophoniste', '17:15', 'prive'),
+    'Rappel CapKid au poignet',
+  );
+
+  const payload = WatchNotificationService.buildWatchRelayPayload(
+    'Rappel',
+    'Devoirs',
+    'discret',
+    [
+      ...data.devices,
+      {
+        id: 'w_garmin',
+        name: 'Garmin Venu 3',
+        type: 'Montre connectée',
+        platform: 'Garmin',
+        connected: true,
+        batteryPct: 88,
+        sdkConfig: WatchNotificationService.getDefaultSdkForPlatform('Garmin'),
+      },
+      {
+        id: 'w_fitbit',
+        name: 'Fitbit Versa 4',
+        type: 'Montre connectée',
+        platform: 'Fitbit / Pixel Watch',
+        connected: true,
+        batteryPct: 79,
+        sdkConfig: WatchNotificationService.getDefaultSdkForPlatform('Fitbit / Pixel Watch'),
+      },
+    ],
+  );
+  assert.equal(payload.targetWatches[0], 'Montre de Maman (watchOS)');
+  assert.ok(payload.sdkEnvelopes.some((e) => e.sdkName.includes('Garmin Connect IQ')));
+  assert.ok(payload.sdkEnvelopes.some((e) => e.sdkName.includes('Fitbit Companion')));
+});

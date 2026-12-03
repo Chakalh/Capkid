@@ -1,0 +1,66 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #f1f5f9;
+    color: #0f172a;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  html.dark body {
+    background-color: #060a12;
+    color: #f8fafc;
+  }
+
+  .font-mono,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom subtle scrollbar for mobile screen & console */
+.capkid-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.capkid-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.capkid-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 9999px;
+}
+
+@keyframes splashProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-splash-progress {
+  transform-origin: left center;
+  animation: splashProgress 0.78s linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-splash-progress {
+    animation: none;
+    transform: scaleX(1);
+  }
+}

@@ -1,0 +1,127 @@
+import React, { useState } from 'react';
+import { Fingerprint, ScanFace } from 'lucide-react';
+
+interface PinKeypadProps {
+  isParent: boolean;
+  biometricEnabled?: boolean;
+  onSubmitPin: (pin: string) => { success: boolean; reason?: string };
+  onBiometric?: (method: 'Face ID' | 'Touch ID / Empreinte') => void;
+  onQuickDemoUnlock: () => void;
+}
+
+export const PinKeypad: React.FC<PinKeypadProps> = ({
+  isParent,
+  biometricEnabled = true,
+  onSubmitPin,
+  onBiometric,
+  onQuickDemoUnlock,
+}) => {
+  const [buffer, setBuffer] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleDigit = (digit: string) => {
+    if (buffer.length >= 4) return;
+    setErrorMsg(null);
+    const next = buffer + digit;
+    setBuffer(next);
+    if (next.length === 4) {
+      const result = onSubmitPin(next);
+      if (!result.success) {
+        setErrorMsg(result.reason || 'Code PIN incorrect');
+        setTimeout(() => {
+          setBuffer('');
+        }, 360);
+      }
+    }
+  };
+
+  const accentFilled = isParent
+    ? 'bg-orange-600 border-orange-600 dark:bg-orange-500 dark:border-orange-500'
+    : 'bg-sky-600 border-sky-600 dark:bg-sky-400 dark:border-sky-400';
+
+  return (
+    <div className="flex flex-col items-center gap-3">
+      {isParent && biometricEnabled && onBiometric && (
+        <div className="grid w-full grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => onBiometric('Face ID')}
+            className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-400 transition-colors whitespace-nowrap shrink-0"
+          >
+            <ScanFace className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+            <span>Face ID</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onBiometric('Touch ID / Empreinte')}
+            className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-400 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Fingerprint className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+            <span>Empreinte</span>
+          </button>
+        </div>
+      )}
+
+      <div className="flex items-center justify-center gap-3 py-1" aria-label="Saisie code PIN">
+        {[0, 1, 2, 3].map((idx) => {
+          const filled = idx < buffer.length;
+          return (
+            <span
+              key={idx}
+              className={`h-3.5 w-3.5 rounded-full border-2 transition-colors ${
+                errorMsg
+                  ? 'border-red-600 bg-red-600 dark:border-red-400 dark:bg-red-400'
+                  : filled
+                    ? accentFilled
+                    : 'border-slate-300 dark:border-slate-600 bg-transparent'
+              }`}
+            />
+          );
+        })}
+      </div>
+
+      {errorMsg && (
+        <p className="text-xs font-semibold text-red-600 dark:text-red-400 text-center">
+          {errorMsg}
+        </p>
+      )}
+
+      <div className="grid w-full max-w-[252px] grid-cols-3 gap-2">
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+          <button
+            key={d}
+            type="button"
+            onClick={() => handleDigit(d)}
+            className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base font-bold text-slate-900 dark:text-slate-100 hover:bg-orange-50 dark:hover:bg-slate-700 active:scale-95 transition-all tabular-nums"
+          >
+            {d}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => {
+            setBuffer('');
+            setErrorMsg(null);
+          }}
+          className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+        >
+          Effacer
+        </button>
+        <button
+          type="button"
+          onClick={() => handleDigit('0')}
+          className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base font-bold text-slate-900 dark:text-slate-100 hover:bg-orange-50 dark:hover:bg-slate-700 active:scale-95 transition-all tabular-nums"
+        >
+          0
+        </button>
+        <button
+          type="button"
+          onClick={onQuickDemoUnlock}
+          className="flex min-h-[44px] items-center justify-center rounded-xl border border-teal-600/40 dark:border-teal-400/40 bg-teal-50 dark:bg-teal-950/50 text-xs font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/60 whitespace-nowrap"
+        >
+          Démo
+        </button>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,1645 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CapKid — Prototype Complet (Parent, Enfant, Montre &amp; Jumeau BLE)</title>
+  <style>
+    :root {
+      --bg-page: #f1f5f9;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f8fafc;
+      --bg-muted: #e2e8f0;
+      --text-main: #0f172a;
+      --text-sec: #475569;
+      --text-muted: #64748b;
+      --border: #cbd5e1;
+      --border-soft: #e2e8f0;
+      --primary: #ea580c;
+      --primary-hover: #c2410c;
+      --primary-soft: #ffedd5;
+      --primary-text: #9a3412;
+      --teal: #0f766e;
+      --teal-soft: #ccfbf1;
+      --teal-text: #115e59;
+      --indigo: #4338ca;
+      --indigo-soft: #e0e7ff;
+      --indigo-text: #3730a3;
+      --kid: #0284c7;
+      --kid-soft: #e0f2fe;
+      --kid-text: #0369a1;
+      --danger: #dc2626;
+      --danger-soft: #fee2e2;
+      --shadow: 0 14px 32px -6px rgba(15, 23, 42, 0.12), 0 6px 14px -6px rgba(15, 23, 42, 0.06);
+      --bezel: #0f172a;
+      --console-bg: #0f172a;
+      --console-text: #e2e8f0;
+    }
+
+    body.dark {
+      --bg-page: #060a12;
+      --bg-surface: #111827;
+      --bg-subtle: #1e293b;
+      --bg-muted: #334155;
+      --text-main: #f8fafc;
+      --text-sec: #cbd5e1;
+      --text-muted: #94a3b8;
+      --border: #334155;
+      --border-soft: #1e293b;
+      --primary: #f97316;
+      --primary-hover: #fb923c;
+      --primary-soft: rgba(249, 115, 22, 0.18);
+      --primary-text: #fdba74;
+      --teal: #14b8a6;
+      --teal-soft: rgba(20, 184, 166, 0.18);
+      --teal-text: #5eead4;
+      --indigo: #818cf8;
+      --indigo-soft: rgba(129, 140, 248, 0.18);
+      --indigo-text: #a5b4fc;
+      --kid: #38bdf8;
+      --kid-soft: rgba(56, 189, 248, 0.18);
+      --kid-text: #7dd3fc;
+      --danger: #f87171;
+      --danger-soft: rgba(239, 68, 68, 0.18);
+      --shadow: 0 18px 40px -6px rgba(0, 0, 0, 0.65);
+      --bezel: #020617;
+      --console-bg: #020617;
+      --console-text: #cbd5e1;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg-page);
+      color: var(--text-main);
+      line-height: 1.42;
+      min-height: 100vh;
+      padding: 12px;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    button, input, select, textarea { font-family: inherit; color: inherit; }
+    button { cursor: pointer; border: none; background: none; transition: transform 0.12s ease, background-color 0.2s ease, border-color 0.2s ease; }
+    button:active { transform: scale(0.97); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .hidden { display: none !important; }
+
+    /* Global Header */
+    .global-header {
+      max-width: 1280px;
+      margin: 0 auto 14px auto;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: 18px;
+      padding: 11px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: var(--shadow);
+    }
+
+    .brand-block { display: flex; align-items: center; gap: 11px; }
+    .global-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+
+    .g-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      border-radius: 11px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+    }
+    .g-btn:hover { border-color: var(--primary); }
+    .g-btn.accent { background: var(--primary-soft); border-color: var(--primary); color: var(--primary-text); }
+    .g-btn.kid { background: var(--kid-soft); border-color: var(--kid); color: var(--kid-text); }
+
+    /* Main Grid */
+    .main-grid {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (min-width: 1020px) {
+      .main-grid.split-view { grid-template-columns: 419px 1fr; }
+      .main-grid.app-only-view { grid-template-columns: 425px; justify-content: center; }
+      .main-grid.hw-only-view { grid-template-columns: 1fr; max-width: 860px; }
+    }
+
+    /* Smartphone Frame */
+    .phone-col { display: flex; justify-content: center; }
+
+    .phone-bezel {
+      width: 419px;
+      max-width: 100%;
+      background: var(--bezel);
+      border-radius: 44px;
+      padding: 12px;
+      border: 3px solid #334155;
+      box-shadow: 0 26px 52px -12px rgba(0, 0, 0, 0.38);
+    }
+
+    .phone-notch {
+      width: 114px;
+      height: 15px;
+      background: #020617;
+      border-radius: 0 0 14px 14px;
+      margin: 0 auto 6px auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .phone-speaker {
+      width: 44px;
+      height: 4px;
+      background: #1e293b;
+      border-radius: 99px;
+    }
+
+    .phone-screen {
+      width: 100%;
+      max-width: 395px;
+      height: 820px;
+      margin: 0 auto;
+      background: var(--bg-page);
+      border-radius: 32px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+      border: 1px solid var(--border-soft);
+      user-select: none;
+    }
+
+    /* Splash Screen */
+    .splash-screen {
+      position: absolute;
+      inset: 0;
+      z-index: 120;
+      background: linear-gradient(155deg, #2dd4bf 0%, #0f766e 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 11px;
+      color: #ffffff;
+      padding: 20px;
+      text-align: center;
+    }
+    .splash-screen.dismissed { display: none !important; }
+    .splash-bar-track { width: 144px; height: 5px; border-radius: 99px; background: rgba(255,255,255,0.28); overflow: hidden; }
+    .splash-bar-fill { height: 100%; width: 100%; background: #ffffff; border-radius: 99px; transform-origin: left center; animation: splash-progress 0.8s linear forwards; }
+    @keyframes splash-progress { 0% { transform: scaleX(0); } 100% { transform: scaleX(1); } }
+    .splash-skip-btn { padding: 6px 14px; border-radius: 999px; background: rgba(15, 23, 42, 0.3); border: 1px solid rgba(255, 255, 255, 0.55); color: #ffffff; font-size: 11px; font-weight: 800; }
+
+    /* Gesture Edge Indicators */
+    .gesture-edge-pill {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%) scale(0.88);
+      background: rgba(15, 23, 42, 0.94);
+      color: #ffffff;
+      border: 1.5px solid var(--primary);
+      padding: 7px 11px;
+      border-radius: 14px;
+      font-size: 11px;
+      font-weight: 800;
+      z-index: 75;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.14s ease, transform 0.14s ease;
+    }
+    .gesture-edge-pill.left { left: 10px; }
+    .gesture-edge-pill.right { right: 10px; }
+    .gesture-edge-pill.visible { opacity: 1; transform: translateY(-50%) scale(1); }
+
+    /* Overlays */
+    .overlay-screen {
+      position: absolute;
+      inset: 0;
+      background: var(--bg-surface);
+      z-index: 95;
+      padding: 15px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow-y: auto;
+    }
+    .overlay-screen.closed { display: none !important; }
+
+    .profile-card {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 15px;
+      background: var(--bg-subtle);
+      border: 1.5px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      text-align: left;
+    }
+    .profile-card:hover { border-color: var(--primary); }
+
+    .oauth-btn {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 13px;
+      font-size: 12px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      border: 1.5px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-main);
+    }
+    .oauth-btn.apple { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+    body.dark .oauth-btn.apple { background: #ffffff; color: #0f172a; border-color: #ffffff; }
+
+    .pin-dots-row { display: flex; justify-content: center; gap: 10px; margin: 8px 0; min-height: 16px; align-items: center; }
+    .pin-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--border); }
+    .pin-dot.filled { background: var(--primary); border-color: var(--primary); }
+    .pin-dot.kid.filled { background: var(--kid); border-color: var(--kid); }
+    .pin-dot.error { background: #ef4444; border-color: #ef4444; }
+
+    .pin-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; width: 100%; max-width: 244px; margin: 0 auto; }
+    .pin-key { height: 42px; border-radius: 12px; background: var(--bg-subtle); border: 1px solid var(--border-soft); font-size: 16px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+    .pin-key:hover { border-color: var(--primary); background: var(--primary-soft); }
+
+    /* Push Banner & Toast */
+    .push-banner {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      background: rgba(15, 23, 42, 0.97);
+      color: #f8fafc;
+      border: 1.5px solid #f97316;
+      border-radius: 16px;
+      padding: 10px 12px;
+      z-index: 88;
+      box-shadow: 0 14px 28px rgba(0, 0, 0, 0.5);
+      transform: translateY(-160%);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.25s ease, opacity 0.2s ease;
+    }
+    .push-banner.show { transform: translateY(0); opacity: 1; pointer-events: auto; }
+
+    .toast {
+      position: absolute;
+      bottom: 70px;
+      left: 12px;
+      right: 12px;
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      padding: 8px 11px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 600;
+      z-index: 60;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    .toast.show { opacity: 1; }
+
+    /* Top Status Bar */
+    .app-topbar {
+      background: var(--bg-surface);
+      padding: 9px 13px;
+      border-bottom: 1px solid var(--border-soft);
+      flex-shrink: 0;
+    }
+    .app-topbar.kid-mode {
+      background: linear-gradient(135deg, rgba(2, 132, 199, 0.14), rgba(14, 165, 233, 0.06));
+      border-bottom-color: rgba(2, 132, 199, 0.3);
+    }
+    .status-line { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; gap: 5px; }
+    .user-chip { display: inline-flex; align-items: center; gap: 5px; background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; font-size: 10.5px; font-weight: 800; }
+    .mini-icon-btn { padding: 4px 8px; border-radius: 999px; background: var(--bg-subtle); border: 1px solid var(--border-soft); font-size: 10.5px; font-weight: 700; }
+
+    .ble-pair { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    .ble-box { background: var(--bg-subtle); border: 1px solid var(--border-soft); border-radius: 11px; padding: 5px 7px; display: flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 800; }
+    .led { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .led.green { background: #10b981; box-shadow: 0 0 6px #10b981; }
+    .led.orange { background: #f97316; box-shadow: 0 0 6px #f97316; }
+    .led.blue { background: #38bdf8; box-shadow: 0 0 6px #38bdf8; }
+
+    .machine-bar {
+      margin-top: 6px;
+      background: var(--bg-subtle);
+      border-radius: 9px;
+      padding: 4px 9px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10.5px;
+    }
+
+    /* Scroll & Panes */
+    .app-scroll {
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      touch-action: pan-y;
+    }
+    .app-scroll::-webkit-scrollbar { width: 4px; }
+    .app-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
+
+    .pane { display: none; flex-direction: column; gap: 10px; will-change: transform; }
+    .pane.active { display: flex; }
+
+    .card { background: var(--bg-surface); border: 1px solid var(--border-soft); border-radius: 16px; padding: 12px; }
+    .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .title-sm { font-size: 13.5px; font-weight: 800; }
+    .sub-xs { font-size: 11px; color: var(--text-muted); }
+    .label-up { display: block; font-size: 9.5px; font-weight: 800; text-transform: uppercase; color: var(--text-muted); margin-bottom: 4px; }
+
+    .input, .select, .textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      font-size: 12px;
+      font-weight: 600;
+      outline: none;
+      user-select: text;
+    }
+
+    .btn-primary { background: var(--primary); color: #ffffff; font-weight: 800; font-size: 12px; padding: 9px 13px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+    .btn-kid { background: var(--kid); color: #ffffff; font-weight: 800; font-size: 12px; padding: 9px 13px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+    .btn-sec { background: var(--bg-subtle); border: 1px solid var(--border); color: var(--text-main); font-weight: 700; font-size: 11.5px; padding: 8px 11px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+    .btn-teal { background: var(--teal); color: #ffffff; font-weight: 700; font-size: 11.5px; padding: 8px 11px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+    .btn-danger { background: var(--danger-soft); border: 1px solid rgba(220, 38, 38, 0.35); color: var(--danger); font-weight: 700; font-size: 11.5px; padding: 8px 11px; border-radius: 11px; }
+
+    .badge { display: inline-flex; align-items: center; gap: 4px; font-size: 9.5px; font-weight: 800; padding: 3px 7px; border-radius: 999px; }
+    .badge.orange { background: var(--primary-soft); color: var(--primary-text); }
+    .badge.teal { background: var(--teal-soft); color: var(--teal-text); }
+    .badge.kid { background: var(--kid-soft); color: var(--kid-text); }
+    .badge.neutral { background: var(--bg-subtle); color: var(--text-sec); border: 1px solid var(--border-soft); }
+
+    /* Interactive Graphical Timer Dial */
+    .dial-container { position: relative; width: 215px; height: 215px; margin: 6px auto; touch-action: none; cursor: grab; }
+    .dial-container:active { cursor: grabbing; }
+    .dial-svg { width: 100%; height: 100%; display: block; }
+    .dial-center-readout {
+      position: absolute;
+      inset: 52px;
+      border-radius: 50%;
+      background: var(--bg-surface);
+      border: 2px solid var(--border-soft);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    /* Settings Dropdowns */
+    details.settings-acc {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: 15px;
+      overflow: hidden;
+    }
+    details.settings-acc summary {
+      list-style: none;
+      padding: 11px 12px;
+      font-size: 12.5px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+    }
+    details.settings-acc summary::-webkit-details-marker { display: none; }
+    .acc-body { padding: 10px 12px 12px 12px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border-soft); }
+
+    /* Kid Routines */
+    .kid-routine-step {
+      background: var(--bg-surface);
+      border: 1.5px solid var(--border-soft);
+      border-radius: 14px;
+      padding: 10px 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .kid-routine-step.done { background: rgba(16, 185, 129, 0.08); border-color: rgba(16, 185, 129, 0.45); }
+    .kid-check-circle { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--kid); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 900; color: transparent; flex-shrink: 0; }
+    .kid-routine-step.done .kid-check-circle { background: #10b981; border-color: #10b981; color: #ffffff; }
+    .kid-routine-step.done .step-title-txt { text-decoration: line-through; color: var(--text-muted); }
+
+    .progress-track { width: 100%; height: 8px; background: var(--bg-muted); border-radius: 999px; overflow: hidden; }
+    .progress-fill { height: 100%; background: linear-gradient(90deg, #0284c7, #10b981); border-radius: 999px; transition: width 0.25s ease; }
+
+    /* Bottom Nav */
+    .bottom-nav { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--bg-surface); border-top: 1px solid var(--border-soft); flex-shrink: 0; }
+    .nav-btn { padding: 8px 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10px; font-weight: 700; color: var(--text-muted); border-top: 2.5px solid transparent; }
+    .nav-btn.active { color: var(--primary); border-top-color: var(--primary); }
+    .nav-btn.kid-tab.active { color: var(--kid); border-top-color: var(--kid); }
+
+    /* Hardware Digital Twin */
+    .hw-stack { display: flex; flex-direction: column; gap: 14px; }
+    .hw-card { background: var(--bg-surface); border: 1px solid var(--border-soft); border-radius: 20px; padding: 15px; box-shadow: var(--shadow); }
+    .hw-grid-2 { display: grid; grid-template-columns: 1fr; gap: 14px; }
+    @media (min-width: 720px) { .hw-grid-2 { grid-template-columns: 1fr 1fr; } }
+
+    .hw-dial-wrap { position: relative; width: 195px; height: 195px; margin: 8px auto; }
+    .hw-dial-face {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--bg-surface) 58%, var(--bg-subtle) 100%);
+      border: 4px solid var(--border);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .hw-dial-needle {
+      position: absolute;
+      width: 3px;
+      height: 74px;
+      background: var(--primary);
+      bottom: 50%;
+      left: calc(50% - 1.5px);
+      transform-origin: 50% 100%;
+      border-radius: 99px;
+      transition: transform 0.2s linear;
+    }
+    .console-box { background: var(--console-bg); color: var(--console-text); border-radius: 13px; padding: 10px; height: 145px; overflow-y: auto; font-size: 10.5px; display: flex; flex-direction: column; gap: 3px; }
+    .console-line { border-bottom: 1px solid rgba(148, 163, 184, 0.12); padding-bottom: 2px; }
+  </style>
+</head>
+<body>
+  <header class="global-header">
+    <div class="brand-block">
+      <div style="width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,#2dd4bf,#0f766e);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;font-size:15px;">CK</div>
+      <div>
+        <div style="font-size:16px;font-weight:900;letter-spacing:-0.02em;">CapKid</div>
+        <div class="sub-xs">Prototype Complet · Accueil Multi-Profils, Montre, Espace Enfant &amp; BLE</div>
+      </div>
+    </div>
+
+    <div class="global-actions">
+      <button class="g-btn kid" onclick="quickOpenKid()">🧒 Espace Enfant</button>
+      <button class="g-btn" id="btnViewMode" onclick="cycleViewMode()">📱 Vue : Écran + Matériel</button>
+      <button class="g-btn" id="btnTheme" onclick="toggleTheme()">🌙 Sombre</button>
+      <button class="g-btn accent" onclick="resetDemo()">↺ Réinitialiser</button>
+    </div>
+  </header>
+
+  <main class="main-grid split-view" id="mainGrid">
+    <!-- SMARTPHONE COLUMN -->
+    <section class="phone-col" id="phoneCol">
+      <div class="phone-bezel">
+        <div class="phone-notch"><div class="phone-speaker"></div></div>
+        <div class="phone-screen" id="phoneScreen">
+
+          <!-- SPLASH SCREEN (AUTO-DISMISS 800MS + CLICK) -->
+          <div class="splash-screen" id="splashScreen" onclick="dismissSplashNow()">
+            <div style="width:74px;height:74px;border-radius:22px;background:rgba(255,255,255,0.18);border:2px solid rgba(255,255,255,0.5);display:flex;align-items:center;justify-content:center;font-size:34px;">🧭</div>
+            <div style="font-size:26px;font-weight:900;letter-spacing:-0.03em;">CapKid</div>
+            <div style="font-size:11.5px;opacity:0.92;font-weight:600;">Repères · Routines · Bracelet &amp; Montre</div>
+            <div class="splash-bar-track"><div class="splash-bar-fill"></div></div>
+            <button class="splash-skip-btn" onclick="dismissSplashNow()">Continuer →</button>
+          </div>
+          <script>
+            function dismissSplashNow() {
+              var el = document.getElementById('splashScreen');
+              if (el) el.classList.add('dismissed');
+            }
+            setTimeout(dismissSplashNow, 800);
+          </script>
+
+          <!-- GESTURE EDGE PILLS -->
+          <div class="gesture-edge-pill left" id="gesturePillLeft">‹ Précédent</div>
+          <div class="gesture-edge-pill right" id="gesturePillRight">Suivant ›</div>
+
+          <!-- WELCOME PROFILE SELECTOR -->
+          <div class="overlay-screen" id="profileWelcomeOverlay">
+            <div>
+              <div class="row-between" style="margin-bottom:10px;">
+                <span class="badge teal">CapKid · Accueil</span>
+                <button class="mini-icon-btn" onclick="simulateFirstTimeReset()">✨ Tester 1ère connexion</button>
+              </div>
+              <div style="text-align:center;margin-bottom:12px;">
+                <div style="font-size:18px;font-weight:900;">Qui utilise CapKid ?</div>
+                <div class="sub-xs">Choisissez Maman, Papa ou un compte Enfant</div>
+              </div>
+
+              <div class="label-up">Parents</div>
+              <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:12px;">
+                <button class="profile-card" onclick="selectProfile('maman')">
+                  <div style="display:flex;align-items:center;gap:9px;">
+                    <span style="font-size:22px;">👩</span>
+                    <div>
+                      <div style="font-size:13.5px;font-weight:900;">Maman</div>
+                      <div class="sub-xs" id="mamanWelcomeSub">PIN (1234) ou Biométrie</div>
+                    </div>
+                  </div>
+                  <span class="badge orange">Parent →</span>
+                </button>
+
+                <button class="profile-card" onclick="selectProfile('papa')">
+                  <div style="display:flex;align-items:center;gap:9px;">
+                    <span style="font-size:22px;">👨</span>
+                    <div>
+                      <div style="font-size:13.5px;font-weight:900;">Papa</div>
+                      <div class="sub-xs" id="papaWelcomeSub">PIN (5678) ou Biométrie</div>
+                    </div>
+                  </div>
+                  <span class="badge orange">Parent →</span>
+                </button>
+              </div>
+
+              <div class="label-up">Comptes Enfants</div>
+              <div style="display:flex;flex-direction:column;gap:7px;" id="welcomeKidsList"></div>
+            </div>
+
+            <div style="text-align:center;" class="sub-xs">
+              Navigation gestuelle par balayage horizontal activée
+            </div>
+          </div>
+
+          <!-- FIRST-TIME OAUTH SCREEN -->
+          <div class="overlay-screen closed" id="oauthOverlay">
+            <div>
+              <button class="mini-icon-btn" onclick="openProfileWelcome()">← Profils</button>
+              <div style="text-align:center;margin:18px 0 14px 0;">
+                <div style="font-size:30px;margin-bottom:6px;" id="oauthAvatar">👩</div>
+                <div style="font-size:17px;font-weight:900;" id="oauthTitle">Première connexion — Maman</div>
+                <div class="sub-xs">Associez votre compte Google ou Apple lors de votre première ouverture</div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <button class="oauth-btn" onclick="completeFirstOAuth('Google')"><span>G</span> Continuer avec Google</button>
+                <button class="oauth-btn apple" onclick="completeFirstOAuth('Apple')"><span></span> Continuer avec Apple</button>
+              </div>
+            </div>
+            <div class="sub-xs" style="text-align:center;">Les connexions suivantes utiliseront votre PIN ou la biométrie</div>
+          </div>
+
+          <!-- PIN / BIOMETRIC LOCK OVERLAY -->
+          <div class="overlay-screen closed" id="lockOverlay">
+            <div>
+              <div class="row-between">
+                <button class="mini-icon-btn" onclick="openProfileWelcome()">← Profils</button>
+                <span class="badge orange" id="lockBadge">🔒 Sécurité</span>
+              </div>
+              <div style="text-align:center;margin:10px 0 6px 0;">
+                <div style="font-size:16px;font-weight:900;" id="lockTitle">Déverrouillage</div>
+                <div class="sub-xs" id="lockSubtitle">Entrez votre code PIN</div>
+              </div>
+
+              <div id="biometricRow" style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:8px;">
+                <button class="btn-sec" onclick="unlockBiometric('Reconnaissance faciale')">😊 Visage</button>
+                <button class="btn-sec" onclick="unlockBiometric('Empreinte digitale')">👆 Empreinte</button>
+              </div>
+
+              <div class="pin-dots-row" id="pinDots"></div>
+
+              <div class="pin-keypad">
+                <button class="pin-key" onclick="pressPin('1')">1</button>
+                <button class="pin-key" onclick="pressPin('2')">2</button>
+                <button class="pin-key" onclick="pressPin('3')">3</button>
+                <button class="pin-key" onclick="pressPin('4')">4</button>
+                <button class="pin-key" onclick="pressPin('5')">5</button>
+                <button class="pin-key" onclick="pressPin('6')">6</button>
+                <button class="pin-key" onclick="pressPin('7')">7</button>
+                <button class="pin-key" onclick="pressPin('8')">8</button>
+                <button class="pin-key" onclick="pressPin('9')">9</button>
+                <button class="pin-key" style="font-size:11px;" onclick="clearPin()">Effacer</button>
+                <button class="pin-key" onclick="pressPin('0')">0</button>
+                <button class="pin-key" style="font-size:11px;" onclick="quickUnlock()">⚡ Démo</button>
+              </div>
+            </div>
+            <div style="text-align:center;" class="sub-xs">Maman : 1234 · Papa : 5678 · Enfant : 0000</div>
+          </div>
+
+          <!-- PUSH BANNER -->
+          <div class="push-banner" id="pushBanner">
+            <div class="row-between">
+              <div style="font-size:11.5px;font-weight:800;" id="pushTitle">CapKid Notification</div>
+              <button style="color:#94a3b8;font-size:12px;font-weight:800;" onclick="hidePushBanner()">✕</button>
+            </div>
+            <div style="font-size:11px;color:#cbd5e1;margin-top:2px;" id="pushBody"></div>
+          </div>
+
+          <!-- TOP STATUS BAR -->
+          <div class="app-topbar" id="appTopbar">
+            <div class="status-line">
+              <div class="user-chip" id="userChip">👩 Maman</div>
+              <div style="display:flex;gap:4px;">
+                <button class="mini-icon-btn hidden" id="btnKidThemeOnly" onclick="toggleTheme()">🌙</button>
+                <button class="mini-icon-btn" onclick="openProfileWelcome()">👤 Profils</button>
+              </div>
+            </div>
+            <div class="ble-pair">
+              <div class="ble-box"><span class="led green"></span><span>Minuteur</span></div>
+              <div class="ble-box"><span class="led orange"></span><span>Bracelet</span></div>
+              <div class="ble-box"><span class="led blue"></span><span id="topWatchLabel">Montre</span></div>
+            </div>
+            <div class="machine-bar">
+              <span style="font-weight:700;" id="machineStateText">Minuteur : Prêt (00:00)</span>
+              <span class="mono" style="font-size:10px;color:var(--teal);">3.86V · 18mA</span>
+            </div>
+          </div>
+
+          <div class="toast" id="toast"></div>
+
+          <!-- SCROLLABLE GESTURE AREA -->
+          <div class="app-scroll" id="appScroll">
+
+            <!-- PARENT PANE 1: PLANNING -->
+            <div class="pane active" id="pane-parent-agenda">
+              <div class="card">
+                <div class="row-between">
+                  <div>
+                    <div class="title-sm" id="familyHeaderTitle">🏡 Foyer commun · Ensemble</div>
+                    <div class="sub-xs" id="familyHeaderSub">Parents non séparés · Aucune garde requise</div>
+                  </div>
+                  <span class="badge teal" id="zoneBadge">Zone B</span>
+                </div>
+
+                <div id="custodyQuickBar" class="hidden" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-soft);display:flex;justify-content:space-between;align-items:center;">
+                  <span class="sub-xs" style="font-weight:800;">Parent de garde :</span>
+                  <div style="display:flex;gap:5px;">
+                    <button class="mini-icon-btn" id="btnCustodyMaman" onclick="setCustodyParent('Maman')">👩 Maman</button>
+                    <button class="mini-icon-btn" id="btnCustodyPapa" onclick="setCustodyParent('Papa')">👨 Papa</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="title-sm" style="margin-bottom:7px;">Rendez-vous &amp; Événements</div>
+                <div style="display:flex;flex-direction:column;gap:6px;" id="parentEventsList"></div>
+              </div>
+
+              <div class="card">
+                <div class="title-sm" style="margin-bottom:6px;">Ajouter un rendez-vous</div>
+                <div style="display:flex;flex-direction:column;gap:7px;">
+                  <input class="input" id="newEvTitle" placeholder="Ex. Orthophoniste, Piscine, École..." />
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                    <input class="input" id="newEvDate" type="date" value="2026-12-04" />
+                    <input class="input" id="newEvTime" type="time" value="17:00" />
+                  </div>
+                  <select class="select" id="newEvVib">
+                    <option value="rappel_rdv">Vibration : Rappel RDV</option>
+                    <option value="transition_douce">Vibration : Transition douce</option>
+                    <option value="fin_decompte">Vibration : Fin de décompte</option>
+                    <option value="urgent_parent">Vibration : Message urgent</option>
+                  </select>
+                  <button class="btn-primary" onclick="addParentEvent()">+ Ajouter au planning</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- PARENT PANE 2: ROUTINES -->
+            <div class="pane" id="pane-parent-routines">
+              <div class="card">
+                <div class="row-between" style="margin-bottom:8px;">
+                  <div>
+                    <div class="title-sm">Routines de l'enfant</div>
+                    <div class="sub-xs">Synchronisées vers « Mes routines »</div>
+                  </div>
+                  <select class="select" style="width:auto;" id="parentRoutinePeriod" onchange="renderParentRoutines()">
+                    <option value="matin">☀️ Matin</option>
+                    <option value="apres_ecole">🎒 Après école</option>
+                    <option value="soir">🌙 Soir</option>
+                  </select>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:6px;" id="parentRoutineStepsList"></div>
+                <div style="margin-top:8px;display:flex;gap:6px;">
+                  <input class="input" id="newRoutineStepTitle" placeholder="Ajouter une étape..." />
+                  <button class="btn-teal" onclick="addRoutineStep()">+ Ajouter</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="title-sm" style="margin-bottom:6px;">Types de vibrations (DRV2605L)</div>
+                <div style="display:flex;flex-direction:column;gap:6px;" id="vibRenameList"></div>
+              </div>
+            </div>
+
+            <!-- PARENT PANE 3: DIRECT (GRAPHICAL DIAL) -->
+            <div class="pane" id="pane-parent-direct">
+              <div class="card">
+                <div class="row-between">
+                  <div>
+                    <div class="title-sm">Cadran Minuteur CapKid</div>
+                    <div class="sub-xs">Faites glisser la poignée orange (0–60 min)</div>
+                  </div>
+                  <span class="badge orange mono" id="dialStatusBadge">Prêt</span>
+                </div>
+
+                <div class="dial-container" id="interactiveDial">
+                  <svg class="dial-svg" viewBox="0 0 240 240">
+                    <circle cx="120" cy="120" r="102" fill="var(--bg-subtle)" stroke="var(--border)" stroke-width="4" />
+                    <path id="dialSector" d="" fill="rgba(234, 88, 12, 0.28)" />
+                    <g id="dialTicks"></g>
+                    <line id="dialHand" x1="120" y1="120" x2="120" y2="28" stroke="var(--primary)" stroke-width="4" stroke-linecap="round" />
+                    <circle id="dialKnob" cx="120" cy="28" r="11" fill="var(--primary)" stroke="#ffffff" stroke-width="3" />
+                  </svg>
+                  <div class="dial-center-readout">
+                    <div class="mono" style="font-size:22px;font-weight:900;" id="dialTimeText">00:00</div>
+                    <div class="sub-xs" id="dialMinsLabel">0 min</div>
+                  </div>
+                </div>
+
+                <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:7px;">
+                  <button class="btn-sec" onclick="setDialMinutes(5)">5m</button>
+                  <button class="btn-sec" onclick="setDialMinutes(10)">10m</button>
+                  <button class="btn-sec" onclick="setDialMinutes(15)">15m</button>
+                  <button class="btn-sec" onclick="setDialMinutes(30)">30m</button>
+                </div>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;">
+                  <button class="btn-primary" id="btnToggleTimer" onclick="toggleTimer()">▶ Démarrer</button>
+                  <button class="btn-sec" onclick="testBraceletVib()">📳 Vibrer</button>
+                  <button class="btn-danger" onclick="resetTimer()">0</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="row-between" style="margin-bottom:6px;">
+                  <div class="title-sm">Notes &amp; messages de l'enfant</div>
+                  <span class="badge kid" id="inboxCountBadge">0</span>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:6px;" id="parentInboxList"></div>
+              </div>
+            </div>
+
+            <!-- PARENT PANE 4: PARAMETRES (5 DROPDOWNS) -->
+            <div class="pane" id="pane-parent-settings">
+              <details class="settings-acc" open>
+                <summary><span>⌚ 1. Ajout appareil (Montre &amp; CapKid)</span><span>▾</span></summary>
+                <div class="acc-body">
+                  <div id="pairedDevicesList" style="display:flex;flex-direction:column;gap:5px;"></div>
+                  <label class="label-up">Associer une montre connectée ou équipement</label>
+                  <select class="select" id="newDeviceType">
+                    <option value="Apple Watch (watchOS)">⌚ Apple Watch (watchOS)</option>
+                    <option value="Samsung Galaxy Watch (Wear OS)">⌚ Samsung Galaxy Watch (Wear OS)</option>
+                    <option value="Montre Garmin">⌚ Montre Garmin</option>
+                    <option value="Montre Fitbit / Pixel Watch">⌚ Montre Fitbit / Pixel Watch</option>
+                    <option value="Montre Enfant 4G/GPS">🧒 Montre Enfant 4G/GPS</option>
+                    <option value="Minuteur CapKid (Foyer 2)">⏱ Minuteur CapKid (Foyer 2)</option>
+                  </select>
+                  <div style="display:flex;gap:5px;">
+                    <input class="input" id="newDeviceName" placeholder="Nom (ex. Montre de Maman)" />
+                    <button class="btn-teal" onclick="addPairedDevice()">+ Ajouter</button>
+                  </div>
+                </div>
+              </details>
+
+              <details class="settings-acc">
+                <summary><span>⚙️ 2. Général (Compte, Affichage, Sécurité)</span><span>▾</span></summary>
+                <div class="acc-body">
+                  <div class="row-between">
+                    <span style="font-size:12px;font-weight:700;">Affichage Clair / Sombre</span>
+                    <button class="btn-sec" onclick="toggleTheme()">🌙 Basculer</button>
+                  </div>
+                  <div style="border-top:1px solid var(--border-soft);padding-top:7px;">
+                    <div class="label-up">Comptes enfants &amp; Codes PIN verrouillés</div>
+                    <div id="settingsKidsList" style="display:flex;flex-direction:column;gap:5px;margin-bottom:7px;"></div>
+                    <div style="display:grid;grid-template-columns:1fr 76px auto;gap:5px;">
+                      <input class="input" id="newKidNameInput" placeholder="Prénom" />
+                      <input class="input mono" id="newKidPinInput" maxlength="4" placeholder="PIN" />
+                      <button class="btn-kid" onclick="createKidAccount()">+ Créer</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <details class="settings-acc">
+                <summary><span>🔔 3. Notifications</span><span>▾</span></summary>
+                <div class="acc-body">
+                  <label class="label-up">Confidentialité sur la montre connectée</label>
+                  <select class="select" id="watchPrivacySelect" onchange="updateWatchPrivacy()">
+                    <option value="complet">Complet (titre + heure + détails)</option>
+                    <option value="discret">Discret (titre uniquement)</option>
+                    <option value="prive">Privé (« Rappel CapKid au poignet »)</option>
+                  </select>
+                </div>
+              </details>
+
+              <details class="settings-acc">
+                <summary><span>🏖️ 4. Vacances scolaires</span><span>▾</span></summary>
+                <div class="acc-body">
+                  <label class="label-up">Zone académique</label>
+                  <select class="select" id="schoolZoneSelect" onchange="updateSchoolZone()">
+                    <option value="Zone B">Zone B (Strasbourg / Mulhouse)</option>
+                    <option value="Zone A">Zone A</option>
+                    <option value="Zone C">Zone C</option>
+                  </select>
+                </div>
+              </details>
+
+              <details class="settings-acc">
+                <summary><span>📅 5. Planning &amp; Garde</span><span>▾</span></summary>
+                <div class="acc-body">
+                  <label class="label-up">Organisation familiale</label>
+                  <select class="select" id="familyModeSelect" onchange="updateFamilyMode()">
+                    <option value="together">🏡 Foyer commun (Parents non séparés)</option>
+                    <option value="alternating">🔄 Garde alternée (Définir parent de garde)</option>
+                  </select>
+                </div>
+              </details>
+            </div>
+
+            <!-- KID PANE 1: MES ROUTINES -->
+            <div class="pane" id="pane-kid-routines">
+              <div class="card">
+                <div class="row-between" style="margin-bottom:6px;">
+                  <div>
+                    <div class="title-sm">Mes routines</div>
+                    <div class="sub-xs">Programmées par Maman &amp; Papa</div>
+                  </div>
+                  <select class="select" style="width:auto;" id="kidRoutinePeriod" onchange="renderKidRoutines()">
+                    <option value="matin">☀️ Matin</option>
+                    <option value="apres_ecole">🎒 Après école</option>
+                    <option value="soir">🌙 Soir</option>
+                  </select>
+                </div>
+                <div class="progress-track" style="margin-bottom:5px;">
+                  <div class="progress-fill" id="kidProgressBar" style="width:0%;"></div>
+                </div>
+                <div class="sub-xs" id="kidProgressLabel" style="margin-bottom:8px;">0 / 0 terminées</div>
+                <div style="display:flex;flex-direction:column;gap:6px;" id="kidRoutineStepsList"></div>
+              </div>
+            </div>
+
+            <!-- KID PANE 2: ECOLE -->
+            <div class="pane" id="pane-kid-school">
+              <div class="card">
+                <div class="title-sm" style="margin-bottom:6px;">Mon planning école &amp; activités</div>
+                <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;" id="kidActivitiesList"></div>
+                <div style="display:flex;gap:6px;">
+                  <input class="input" id="newKidActInput" placeholder="Ajouter une activité..." />
+                  <button class="btn-kid" onclick="addKidActivity()">+ Ajouter</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- KID PANE 3: NOTE & MSG -->
+            <div class="pane" id="pane-kid-note">
+              <div class="card">
+                <div class="title-sm" style="margin-bottom:6px;">Poser une note pour les parents</div>
+                <textarea class="textarea" rows="2" id="kidNoteInput" placeholder="Ex. Penser à ma tenue de sport..."></textarea>
+                <button class="btn-kid" style="margin-top:7px;width:100%;" onclick="sendKidNote()">📌 Poser la note</button>
+              </div>
+              <div class="card">
+                <div class="title-sm" style="margin-bottom:6px;">Envoyer un message</div>
+                <input class="input" id="kidMsgInput" placeholder="Ex. Je suis bien arrivé !" />
+                <button class="btn-primary" style="margin-top:7px;width:100%;" onclick="sendKidMessage()">✉️ Envoyer</button>
+              </div>
+            </div>
+
+            <!-- KID PANE 4: DOCS -->
+            <div class="pane" id="pane-kid-docs">
+              <div class="card">
+                <div class="title-sm" style="margin-bottom:6px;">Transmettre un document</div>
+                <input class="input" id="kidDocName" placeholder="Ex. Autorisation_sortie.pdf" />
+                <button class="btn-kid" style="margin-top:7px;width:100%;" onclick="sendKidDocument()">📎 Envoyer aux parents</button>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- BOTTOM NAVIGATION -->
+          <nav class="bottom-nav" id="parentBottomNav">
+            <button class="nav-btn active" data-pane="pane-parent-agenda" onclick="switchTab(this)">📅<span>Planning</span></button>
+            <button class="nav-btn" data-pane="pane-parent-routines" onclick="switchTab(this)">🔄<span>Routines</span></button>
+            <button class="nav-btn" data-pane="pane-parent-direct" onclick="switchTab(this)">⏱<span>Direct</span></button>
+            <button class="nav-btn" data-pane="pane-parent-settings" onclick="switchTab(this)">⚙️<span>Paramètres</span></button>
+          </nav>
+
+          <nav class="bottom-nav hidden" id="kidBottomNav">
+            <button class="nav-btn kid-tab active" data-pane="pane-kid-routines" onclick="switchTab(this)">🌟<span>Mes routines</span></button>
+            <button class="nav-btn kid-tab" data-pane="pane-kid-school" onclick="switchTab(this)">🎒<span>École</span></button>
+            <button class="nav-btn kid-tab" data-pane="pane-kid-note" onclick="switchTab(this)">📝<span>Note &amp; Msg</span></button>
+            <button class="nav-btn kid-tab" data-pane="pane-kid-docs" onclick="switchTab(this)">📎<span>Docs</span></button>
+          </nav>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- HARDWARE DIGITAL TWIN COLUMN -->
+    <section class="hw-stack" id="hwCol">
+      <div class="hw-grid-2">
+        <div class="hw-card">
+          <div class="row-between">
+            <div>
+              <div class="title-sm">Minuteur Motorisé (XIAO nRF52840)</div>
+              <div class="sub-xs">24BYJ48 · DRV8834 · ITR8102 · EC11 · INA219</div>
+            </div>
+            <span class="badge teal">BLE Actif</span>
+          </div>
+          <div class="hw-dial-wrap">
+            <div class="hw-dial-face">
+              <div class="hw-dial-needle" id="hwDialNeedle"></div>
+              <div class="mono" style="font-size:22px;font-weight:900;z-index:2;" id="hwDialClock">00:00</div>
+              <div class="sub-xs" style="z-index:2;" id="hwDialStatus">Arrêté</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;justify-content:center;">
+            <button class="btn-sec" onclick="adjustTimerMinutes(-5)">-5 min</button>
+            <button class="btn-primary" onclick="toggleTimer()">▶ / ⏸</button>
+            <button class="btn-sec" onclick="adjustTimerMinutes(5)">+5 min</button>
+            <button class="btn-danger" onclick="resetTimer()">0</button>
+          </div>
+        </div>
+
+        <div class="hw-card">
+          <div class="row-between">
+            <div>
+              <div class="title-sm">Bracelet Haptique &amp; Montre Compagnon</div>
+              <div class="sub-xs">DRV2605L · Bouton KRS0611 · Relais Poignet</div>
+            </div>
+            <span class="badge orange">Prêt</span>
+          </div>
+          <div style="margin-top:12px;padding:12px;border-radius:14px;background:var(--bg-subtle);border:1px solid var(--border-soft);">
+            <div class="label-up">Dernier signal haptique &amp; montre</div>
+            <div style="font-size:13px;font-weight:800;" id="hwLastVib">Aucune vibration active</div>
+            <div class="sub-xs" id="hwWatchPreview">Montre (Complet) : En attente</div>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:7px;flex-wrap:wrap;">
+            <button class="btn-teal" onclick="simulateBraceletAck()">✓ Bouton KRS0611 (Acquitter)</button>
+            <button class="btn-sec" onclick="testBraceletVib()">📳 Tester vibration</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hw-card">
+        <div class="row-between" style="margin-bottom:7px;">
+          <div class="title-sm">Journal BLE &amp; Événements CapKid</div>
+          <button class="mini-icon-btn" onclick="clearConsole()">Effacer</button>
+        </div>
+        <div class="console-box mono" id="hwConsole"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      activeProfile: null,
+      viewMode: 'split',
+      firstLoginDone: { maman: true, papa: true },
+      parentPins: { maman: '1234', papa: '5678' },
+      kids: [{ id: 'kid1', name: 'Léo', avatar: '🧒', pin: '0000' }],
+      familyMode: 'together',
+      custodyParent: 'Maman',
+      schoolZone: 'Zone B',
+      watchPrivacy: 'complet',
+      timerSeconds: 0,
+      timerRunning: false,
+      devices: [
+        { id: 'd1', name: 'Minuteur CapKid Salon', type: 'Minuteur CapKid BLE' },
+        { id: 'd2', name: 'Bracelet de Léo', type: 'Bracelet Haptique BLE' },
+        { id: 'd3', name: 'Montre connectée Parent', type: 'Apple Watch / Wear OS' }
+      ],
+      vibNames: {
+        transition_douce: 'Transition douce',
+        fin_decompte: 'Fin de décompte',
+        rappel_rdv: 'Rappel RDV',
+        urgent_parent: 'Message urgent'
+      },
+      events: [
+        { id: 1, title: 'Sortie école primaire', date: '2026-12-03', time: '16:30', vib: 'rappel_rdv' },
+        { id: 2, title: 'Séance orthophonie', date: '2026-12-04', time: '17:15', vib: 'transition_douce' }
+      ],
+      routines: {
+        matin: [
+          { id: 'm1', title: 'Se lever', time: '07:00', mins: 5, done: false },
+          { id: 'm2', title: 'Aller aux toilettes', time: '07:05', mins: 5, done: false },
+          { id: 'm3', title: 'Petit déjeuner', time: '07:10', mins: 20, done: false },
+          { id: 'm4', title: 'Prendre traitement', time: '07:30', mins: 5, done: false },
+          { id: 'm5', title: 'Se brosser les dents', time: '07:35', mins: 5, done: false },
+          { id: 'm6', title: 'Se préparer', time: '07:40', mins: 15, done: false }
+        ],
+        apres_ecole: [
+          { id: 'a1', title: 'Faire ses devoirs', time: '17:00', mins: 20, done: false },
+          { id: 'a2', title: 'Revoir ses leçons', time: '17:20', mins: 15, done: false },
+          { id: 'a3', title: 'Préparer son sac d\'école', time: '17:35', mins: 10, done: false }
+        ],
+        soir: [
+          { id: 's1', title: 'Se brosser les dents', time: '20:00', mins: 5, done: false },
+          { id: 's2', title: 'Préparer ses vêtements', time: '20:05', mins: 10, done: false },
+          { id: 's3', title: 'Aller aux toilettes', time: '20:15', mins: 5, done: false }
+        ]
+      },
+      kidActivities: [{ title: 'École élémentaire', slot: 'Lun–Ven · 08:30–16:30' }],
+      inbox: []
+    };
+
+    let pendingProfile = null;
+    let pinBuffer = '';
+
+    function logHw(msg) {
+      const box = document.getElementById('hwConsole');
+      const now = new Date().toTimeString().slice(0, 8);
+      const line = document.createElement('div');
+      line.className = 'console-line';
+      line.textContent = `[${now}] ${msg}`;
+      box.prepend(line);
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.remove('show'), 2200);
+    }
+
+    function triggerPush(title, body) {
+      const b = document.getElementById('pushBanner');
+      document.getElementById('pushTitle').textContent = title;
+      document.getElementById('pushBody').textContent = body;
+      b.classList.add('show');
+      clearTimeout(b._timer);
+      b._timer = setTimeout(hidePushBanner, 3400);
+
+      const watchText = state.watchPrivacy === 'complet' ? `${title} — ${body}`
+        : state.watchPrivacy === 'discret' ? title : 'Rappel CapKid au poignet';
+      document.getElementById('hwWatchPreview').textContent = `Montre (${state.watchPrivacy}) : ${watchText}`;
+      logHw(`PUSH + Montre : ${watchText}`);
+    }
+
+    function hidePushBanner() {
+      document.getElementById('pushBanner').classList.remove('show');
+    }
+
+    function openProfileWelcome() {
+      document.getElementById('mamanWelcomeSub').textContent = state.firstLoginDone.maman ? 'PIN (1234) ou Biométrie' : '1ère connexion Google / Apple';
+      document.getElementById('papaWelcomeSub').textContent = state.firstLoginDone.papa ? 'PIN (5678) ou Biométrie' : '1ère connexion Google / Apple';
+      document.getElementById('welcomeKidsList').innerHTML = state.kids.map(k => `
+        <button class="profile-card" onclick="selectProfile('${k.id}')">
+          <div style="display:flex;align-items:center;gap:9px;">
+            <span style="font-size:22px;">${k.avatar}</span>
+            <div>
+              <div style="font-size:13.5px;font-weight:900;">${k.name}</div>
+              <div class="sub-xs">Déverrouillage par code PIN</div>
+            </div>
+          </div>
+          <span class="badge kid">Enfant →</span>
+        </button>
+      `).join('');
+      document.getElementById('oauthOverlay').classList.add('closed');
+      document.getElementById('lockOverlay').classList.add('closed');
+      document.getElementById('profileWelcomeOverlay').classList.remove('closed');
+    }
+
+    function simulateFirstTimeReset() {
+      state.firstLoginDone.maman = false;
+      state.firstLoginDone.papa = false;
+      openProfileWelcome();
+      showToast('Mode 1ère connexion activé pour Maman & Papa');
+    }
+
+    function selectProfile(id) {
+      pendingProfile = id;
+      document.getElementById('profileWelcomeOverlay').classList.add('closed');
+      if (id === 'maman' || id === 'papa') {
+        if (!state.firstLoginDone[id]) {
+          document.getElementById('oauthAvatar').textContent = id === 'maman' ? '👩' : '👨';
+          document.getElementById('oauthTitle').textContent = `Première connexion — ${id === 'maman' ? 'Maman' : 'Papa'}`;
+          document.getElementById('oauthOverlay').classList.remove('closed');
+          return;
+        }
+        openPinLock(id, true);
+      } else {
+        openPinLock(id, false);
+      }
+    }
+
+    function completeFirstOAuth(provider) {
+      state.firstLoginDone[pendingProfile] = true;
+      document.getElementById('oauthOverlay').classList.add('closed');
+      activateSession(pendingProfile);
+      showToast(`Compte ${provider} associé`);
+    }
+
+    function openPinLock(id, isParent) {
+      pinBuffer = '';
+      document.getElementById('biometricRow').classList.toggle('hidden', !isParent);
+      document.getElementById('lockBadge').className = isParent ? 'badge orange' : 'badge kid';
+      document.getElementById('lockBadge').textContent = isParent ? '🔒 Parent' : '🧒 Enfant';
+      const kid = state.kids.find(k => k.id === id);
+      document.getElementById('lockTitle').textContent = isParent
+        ? (id === 'maman' ? 'Déverrouiller Maman' : 'Déverrouiller Papa')
+        : `Espace de ${kid ? kid.name : 'Enfant'}`;
+      document.getElementById('lockSubtitle').textContent = isParent ? 'Code PIN ou biométrie' : 'Entrez le PIN attribué par vos parents';
+      renderPinDots();
+      document.getElementById('lockOverlay').classList.remove('closed');
+    }
+
+    function getExpectedPin() {
+      if (pendingProfile === 'maman') return state.parentPins.maman;
+      if (pendingProfile === 'papa') return state.parentPins.papa;
+      const kid = state.kids.find(k => k.id === pendingProfile);
+      return kid ? kid.pin : '0000';
+    }
+
+    function renderPinDots(err = false) {
+      const isKid = pendingProfile !== 'maman' && pendingProfile !== 'papa';
+      document.getElementById('pinDots').innerHTML = [0,1,2,3].map(i =>
+        `<span class="pin-dot ${isKid ? 'kid' : ''} ${i < pinBuffer.length ? 'filled' : ''} ${err ? 'error' : ''}"></span>`
+      ).join('');
+    }
+
+    function pressPin(d) {
+      if (pinBuffer.length >= 4) return;
+      pinBuffer += d;
+      renderPinDots();
+      if (pinBuffer.length === 4) {
+        if (pinBuffer === getExpectedPin()) {
+          document.getElementById('lockOverlay').classList.add('closed');
+          activateSession(pendingProfile);
+        } else {
+          renderPinDots(true);
+          setTimeout(() => { pinBuffer = ''; renderPinDots(); }, 320);
+        }
+      }
+    }
+
+    function clearPin() { pinBuffer = ''; renderPinDots(); }
+
+    function quickUnlock() {
+      pinBuffer = getExpectedPin();
+      renderPinDots();
+      setTimeout(() => {
+        document.getElementById('lockOverlay').classList.add('closed');
+        activateSession(pendingProfile);
+      }, 120);
+    }
+
+    function unlockBiometric(method) {
+      document.getElementById('lockOverlay').classList.add('closed');
+      activateSession(pendingProfile);
+      showToast(`Déverrouillé par ${method}`);
+    }
+
+    function quickOpenKid() {
+      const kid = state.kids[0];
+      if (!kid) return;
+      document.getElementById('profileWelcomeOverlay').classList.add('closed');
+      document.getElementById('oauthOverlay').classList.add('closed');
+      document.getElementById('lockOverlay').classList.add('closed');
+      activateSession(kid.id);
+    }
+
+    function activateSession(id) {
+      state.activeProfile = id;
+      const isParent = id === 'maman' || id === 'papa';
+      const kid = state.kids.find(k => k.id === id);
+
+      document.getElementById('appTopbar').classList.toggle('kid-mode', !isParent);
+      document.getElementById('userChip').textContent = isParent
+        ? (id === 'maman' ? '👩 Maman' : '👨 Papa')
+        : `${kid ? kid.avatar : '🧒'} ${kid ? kid.name : 'Enfant'}`;
+      document.getElementById('btnKidThemeOnly').classList.toggle('hidden', isParent);
+
+      document.getElementById('parentBottomNav').classList.toggle('hidden', !isParent);
+      document.getElementById('kidBottomNav').classList.toggle('hidden', isParent);
+
+      document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
+      if (isParent) {
+        document.getElementById('pane-parent-agenda').classList.add('active');
+        setActiveNav('#parentBottomNav', 'pane-parent-agenda');
+        renderAllParent();
+      } else {
+        document.getElementById('pane-kid-routines').classList.add('active');
+        setActiveNav('#kidBottomNav', 'pane-kid-routines');
+        renderKidRoutines();
+        renderKidActivities();
+      }
+    }
+
+    function setActiveNav(selector, paneId) {
+      document.querySelectorAll(`${selector} .nav-btn`).forEach(b => b.classList.toggle('active', b.dataset.pane === paneId));
+    }
+
+    function switchTab(btn) {
+      const paneId = btn.dataset.pane;
+      const nav = btn.closest('.bottom-nav');
+      nav.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
+      document.getElementById(paneId).classList.add('active');
+    }
+
+    // Gesture Navigation
+    const scrollEl = document.getElementById('appScroll');
+    let touchStartX = 0, touchStartY = 0;
+    scrollEl.addEventListener('touchstart', (e) => {
+      if (e.target.closest('#interactiveDial')) return;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+    }, { passive: true });
+
+    scrollEl.addEventListener('touchend', (e) => {
+      if (!touchStartX || e.target.closest('#interactiveDial')) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      touchStartX = 0;
+      if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        const isParent = state.activeProfile === 'maman' || state.activeProfile === 'papa';
+        const nav = document.getElementById(isParent ? 'parentBottomNav' : 'kidBottomNav');
+        const btns = Array.from(nav.querySelectorAll('.nav-btn'));
+        const idx = btns.findIndex(b => b.classList.contains('active'));
+        const nextIdx = dx < 0 ? Math.min(btns.length - 1, idx + 1) : Math.max(0, idx - 1);
+        if (nextIdx !== idx) switchTab(btns[nextIdx]);
+      }
+    }, { passive: true });
+
+    // Parent Renders
+    function renderAllParent() {
+      document.getElementById('zoneBadge').textContent = state.schoolZone;
+      const isAlt = state.familyMode === 'alternating';
+      document.getElementById('custodyQuickBar').classList.toggle('hidden', !isAlt);
+      document.getElementById('familyHeaderTitle').textContent = isAlt
+        ? `🔄 Garde alternée · ${state.custodyParent} de garde` : '🏡 Foyer commun · Ensemble';
+      document.getElementById('familyHeaderSub').textContent = isAlt
+        ? 'Alternance active entre les foyers' : 'Parents non séparés · Aucune garde requise';
+
+      renderParentEvents();
+      renderParentRoutines();
+      renderVibRename();
+      renderPairedDevices();
+      renderSettingsKids();
+      renderParentInbox();
+    }
+
+    function setCustodyParent(p) { state.custodyParent = p; renderAllParent(); }
+    function updateFamilyMode() { state.familyMode = document.getElementById('familyModeSelect').value; renderAllParent(); }
+    function updateSchoolZone() { state.schoolZone = document.getElementById('schoolZoneSelect').value; renderAllParent(); }
+    function updateWatchPrivacy() { state.watchPrivacy = document.getElementById('watchPrivacySelect').value; }
+
+    function renderParentEvents() {
+      document.getElementById('parentEventsList').innerHTML = state.events.map(ev => `
+        <div style="padding:8px 10px;border-radius:12px;background:var(--bg-subtle);border:1px solid var(--border-soft);display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <div style="font-size:12px;font-weight:800;">${ev.title}</div>
+            <div class="sub-xs">${ev.date} à ${ev.time}</div>
+          </div>
+          <span class="badge orange">${state.vibNames[ev.vib] || ev.vib}</span>
+        </div>
+      `).join('');
+    }
+
+    function addParentEvent() {
+      const title = document.getElementById('newEvTitle').value.trim();
+      const date = document.getElementById('newEvDate').value;
+      const time = document.getElementById('newEvTime').value;
+      const vib = document.getElementById('newEvVib').value;
+      if (!title) return;
+      state.events.unshift({ id: Date.now(), title, date, time, vib });
+      document.getElementById('newEvTitle').value = '';
+      renderParentEvents();
+      triggerPush('Rendez-vous ajouté', `${title} (${date} ${time})`);
+    }
+
+    function renderParentRoutines() {
+      const period = document.getElementById('parentRoutinePeriod').value;
+      document.getElementById('parentRoutineStepsList').innerHTML = (state.routines[period] || []).map((st, i) => `
+        <div style="padding:8px 10px;border-radius:12px;background:var(--bg-subtle);border:1px solid var(--border-soft);display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <div style="font-size:12px;font-weight:800;">${i + 1}. ${st.title}</div>
+            <div class="sub-xs">${st.time} · ${st.mins} min</div>
+          </div>
+          <button class="mini-icon-btn" onclick="deleteRoutineStep('${period}', '${st.id}')">✕</button>
+        </div>
+      `).join('');
+    }
+
+    function addRoutineStep() {
+      const period = document.getElementById('parentRoutinePeriod').value;
+      const title = document.getElementById('newRoutineStepTitle').value.trim();
+      if (!title) return;
+      state.routines[period].push({ id: 'r_' + Date.now(), title, time: '08:00', mins: 10, done: false });
+      document.getElementById('newRoutineStepTitle').value = '';
+      renderParentRoutines();
+      showToast('Étape ajoutée au compte enfant');
+    }
+
+    function deleteRoutineStep(period, id) {
+      state.routines[period] = state.routines[period].filter(s => s.id !== id);
+      renderParentRoutines();
+    }
+
+    function renderVibRename() {
+      document.getElementById('vibRenameList').innerHTML = Object.keys(state.vibNames).map(k => `
+        <div style="display:flex;gap:6px;">
+          <input class="input" id="vib_${k}" value="${state.vibNames[k]}" />
+          <button class="btn-sec" onclick="renameVib('${k}')">✓</button>
+        </div>
+      `).join('');
+    }
+
+    function renameVib(k) {
+      const val = document.getElementById('vib_' + k).value.trim();
+      if (!val) return;
+      state.vibNames[k] = val;
+      renderParentEvents();
+      showToast(`Vibration renommée : ${val}`);
+    }
+
+    function renderPairedDevices() {
+      document.getElementById('pairedDevicesList').innerHTML = state.devices.map(d => `
+        <div style="padding:7px 9px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border-soft);display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <div style="font-size:12px;font-weight:800;">${d.name}</div>
+            <div class="sub-xs">${d.type}</div>
+          </div>
+          <span class="badge teal">Connecté</span>
+        </div>
+      `).join('');
+    }
+
+    function addPairedDevice() {
+      const type = document.getElementById('newDeviceType').value;
+      const name = document.getElementById('newDeviceName').value.trim() || type;
+      state.devices.push({ id: 'd_' + Date.now(), name, type });
+      document.getElementById('newDeviceName').value = '';
+      renderPairedDevices();
+      showToast(`${name} associée`);
+    }
+
+    function renderSettingsKids() {
+      document.getElementById('settingsKidsList').innerHTML = state.kids.map(k => `
+        <div style="padding:7px 9px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border-soft);display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:12px;font-weight:800;">${k.avatar} ${k.name} · PIN <span class="mono">${k.pin}</span></span>
+          <button class="mini-icon-btn" onclick="editKidPin('${k.id}')">Modifier PIN</button>
+        </div>
+      `).join('');
+    }
+
+    function createKidAccount() {
+      const name = document.getElementById('newKidNameInput').value.trim();
+      const pin = document.getElementById('newKidPinInput').value.trim();
+      if (!name || !/^\d{4}$/.test(pin)) { showToast('Prénom + PIN 4 chiffres requis'); return; }
+      state.kids.push({ id: 'kid_' + Date.now(), name, avatar: '🧒', pin });
+      document.getElementById('newKidNameInput').value = '';
+      document.getElementById('newKidPinInput').value = '';
+      renderSettingsKids();
+      showToast(`Compte enfant ${name} créé`);
+    }
+
+    function editKidPin(id) {
+      const kid = state.kids.find(k => k.id === id);
+      if (!kid) return;
+      const next = prompt(`Nouveau PIN à 4 chiffres pour ${kid.name} :`, kid.pin);
+      if (next && /^\d{4}$/.test(next.trim())) {
+        kid.pin = next.trim();
+        renderSettingsKids();
+        showToast(`PIN de ${kid.name} modifié`);
+      }
+    }
+
+    function renderParentInbox() {
+      document.getElementById('inboxCountBadge').textContent = String(state.inbox.length);
+      const box = document.getElementById('parentInboxList');
+      box.innerHTML = state.inbox.length ? state.inbox.map(m => `
+        <div style="padding:7px 9px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border-soft);">
+          <span class="badge kid">${m.type}</span>
+          <span style="font-size:11.5px;font-weight:700;margin-left:5px;">${m.text}</span>
+        </div>
+      `).join('') : '<div class="sub-xs">Aucun message reçu.</div>';
+    }
+
+    // Graphical Dial
+    function initDialTicks() {
+      const g = document.getElementById('dialTicks');
+      let html = '';
+      for (let m = 0; m < 60; m += 5) {
+        const rad = ((m / 60) * 360 - 90) * Math.PI / 180;
+        html += `<line x1="${120 + 88 * Math.cos(rad)}" y1="${120 + 88 * Math.sin(rad)}" x2="${120 + 98 * Math.cos(rad)}" y2="${120 + 98 * Math.sin(rad)}" stroke="var(--text-muted)" stroke-width="2" />`;
+      }
+      g.innerHTML = html;
+    }
+
+    function updateDialVisual() {
+      const frac = Math.min(1, Math.max(0, state.timerSeconds / 3600));
+      const angleDeg = frac * 360;
+      const rad = (angleDeg - 90) * Math.PI / 180;
+      const kx = 120 + 92 * Math.cos(rad);
+      const ky = 120 + 92 * Math.sin(rad);
+
+      document.getElementById('dialHand').setAttribute('x2', kx);
+      document.getElementById('dialHand').setAttribute('y2', ky);
+      document.getElementById('dialKnob').setAttribute('cx', kx);
+      document.getElementById('dialKnob').setAttribute('cy', ky);
+
+      const sector = document.getElementById('dialSector');
+      if (frac <= 0) sector.setAttribute('d', '');
+      else if (frac >= 0.999) sector.setAttribute('d', 'M120,120 m-94,0 a94,94 0 1,0 188,0 a94,94 0 1,0 -188,0');
+      else {
+        const sx = 120 + 94 * Math.cos(-Math.PI / 2);
+        const sy = 120 + 94 * Math.sin(-Math.PI / 2);
+        const ex = 120 + 94 * Math.cos(rad);
+        const ey = 120 + 94 * Math.sin(rad);
+        sector.setAttribute('d', `M 120 120 L ${sx} ${sy} A 94 94 0 ${angleDeg > 180 ? 1 : 0} 1 ${ex} ${ey} Z`);
+      }
+
+      const mm = String(Math.floor(state.timerSeconds / 60)).padStart(2, '0');
+      const ss = String(state.timerSeconds % 60).padStart(2, '0');
+      const clock = `${mm}:${ss}`;
+      document.getElementById('dialTimeText').textContent = clock;
+      document.getElementById('dialMinsLabel').textContent = `${Math.ceil(state.timerSeconds / 60)} min`;
+      document.getElementById('dialStatusBadge').textContent = state.timerRunning ? 'En cours' : 'Prêt';
+      document.getElementById('btnToggleTimer').textContent = state.timerRunning ? '⏸ Pause' : '▶ Démarrer';
+      document.getElementById('machineStateText').textContent = `Minuteur : ${state.timerRunning ? 'Actif' : 'Prêt'} (${clock})`;
+
+      // Sync HW Twin
+      document.getElementById('hwDialClock').textContent = clock;
+      document.getElementById('hwDialStatus').textContent = state.timerRunning ? 'En cours' : 'Arrêté';
+      document.getElementById('hwDialNeedle').style.transform = `rotate(${frac * 300}deg)`;
+    }
+
+    const dialEl = document.getElementById('interactiveDial');
+    let draggingDial = false;
+    function handleDialPointer(x, y) {
+      const r = dialEl.getBoundingClientRect();
+      let deg = Math.atan2(y - (r.top + r.height / 2), x - (r.left + r.width / 2)) * 180 / Math.PI + 90;
+      if (deg < 0) deg += 360;
+      state.timerSeconds = Math.round((deg / 360) * 60) * 60;
+      updateDialVisual();
+    }
+    dialEl.addEventListener('pointerdown', (e) => { draggingDial = true; dialEl.setPointerCapture(e.pointerId); handleDialPointer(e.clientX, e.clientY); });
+    dialEl.addEventListener('pointermove', (e) => { if (draggingDial) handleDialPointer(e.clientX, e.clientY); });
+    dialEl.addEventListener('pointerup', () => { draggingDial = false; });
+
+    function setDialMinutes(m) { state.timerSeconds = m * 60; updateDialVisual(); logHw(`Réglage minuteur : ${m} min`); }
+    function adjustTimerMinutes(d) { state.timerSeconds = Math.max(0, Math.min(3600, state.timerSeconds + d * 60)); updateDialVisual(); }
+    function toggleTimer() {
+      if (state.timerSeconds <= 0) state.timerSeconds = 300;
+      state.timerRunning = !state.timerRunning;
+      updateDialVisual();
+      logHw(state.timerRunning ? 'Décompte BLE démarré' : 'Décompte en pause');
+    }
+    function resetTimer() { state.timerRunning = false; state.timerSeconds = 0; updateDialVisual(); logHw('Retour zéro ITR8102'); }
+
+    function testBraceletVib() {
+      document.getElementById('hwLastVib').textContent = `Signature « ${state.vibNames.rappel_rdv} »`;
+      logHw(`BLE -> CapKid-Bracelet : ${state.vibNames.rappel_rdv}`);
+      showToast('Vibration envoyée au bracelet');
+    }
+
+    function simulateBraceletAck() {
+      state.timerRunning = false;
+      updateDialVisual();
+      document.getElementById('hwLastVib').textContent = 'Acquitté par bouton KRS0611';
+      logHw('BLE <- CapKid-Bracelet : Acquittement KRS0611');
+      showToast('Acquittement reçu du bracelet');
+    }
+
+    function clearConsole() { document.getElementById('hwConsole').innerHTML = ''; }
+
+    // Kid Renders
+    function renderKidRoutines() {
+      const period = document.getElementById('kidRoutinePeriod').value;
+      const steps = state.routines[period] || [];
+      const done = steps.filter(s => s.done).length;
+      const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
+      document.getElementById('kidProgressBar').style.width = pct + '%';
+      document.getElementById('kidProgressLabel').textContent = `${done} / ${steps.length} terminées (${pct}%)`;
+      document.getElementById('kidRoutineStepsList').innerHTML = steps.map(st => `
+        <div class="kid-routine-step ${st.done ? 'done' : ''}" onclick="toggleKidStep('${period}', '${st.id}')">
+          <div style="display:flex;align-items:center;gap:9px;">
+            <div class="kid-check-circle">${st.done ? '✓' : ''}</div>
+            <div>
+              <div class="step-title-txt" style="font-size:12px;font-weight:800;">${st.title}</div>
+              <div class="sub-xs">${st.time} · ${st.mins} min</div>
+            </div>
+          </div>
+          <span class="badge kid">${st.mins}m</span>
+        </div>
+      `).join('');
+    }
+
+    function toggleKidStep(period, id) {
+      const st = (state.routines[period] || []).find(s => s.id === id);
+      if (!st) return;
+      st.done = !st.done;
+      renderKidRoutines();
+      if (st.done) logHw(`Étape routine validée par l'enfant : ${st.title}`);
+    }
+
+    function renderKidActivities() {
+      document.getElementById('kidActivitiesList').innerHTML = state.kidActivities.map(a => `
+        <div style="padding:8px 10px;border-radius:11px;background:var(--bg-subtle);border:1px solid var(--border-soft);">
+          <div style="font-size:12px;font-weight:800;">${a.title}</div>
+          <div class="sub-xs">${a.slot}</div>
+        </div>
+      `).join('');
+    }
+
+    function addKidActivity() {
+      const t = document.getElementById('newKidActInput').value.trim();
+      if (!t) return;
+      state.kidActivities.push({ title: t, slot: 'Ajouté par l\'enfant' });
+      state.inbox.unshift({ type: 'Activité', text: t });
+      document.getElementById('newKidActInput').value = '';
+      renderKidActivities();
+      triggerPush('Nouvelle activité enfant', t);
+    }
+
+    function sendKidNote() {
+      const t = document.getElementById('kidNoteInput').value.trim();
+      if (!t) return;
+      state.inbox.unshift({ type: 'Note', text: t });
+      document.getElementById('kidNoteInput').value = '';
+      triggerPush('Note de l\'enfant', t);
+    }
+
+    function sendKidMessage() {
+      const t = document.getElementById('kidMsgInput').value.trim();
+      if (!t) return;
+      state.inbox.unshift({ type: 'Message', text: t });
+      document.getElementById('kidMsgInput').value = '';
+      triggerPush('Message de l\'enfant', t);
+    }
+
+    function sendKidDocument() {
+      const t = document.getElementById('kidDocName').value.trim() || 'Document_ecole.pdf';
+      state.inbox.unshift({ type: 'Document', text: t });
+      document.getElementById('kidDocName').value = '';
+      triggerPush('Document transmis', t);
+    }
+
+    function toggleTheme() {
+      document.body.classList.toggle('dark');
+      const isDark = document.body.classList.contains('dark');
+      document.getElementById('btnTheme').textContent = isDark ? '☀️ Clair' : '🌙 Sombre';
+      document.getElementById('btnKidThemeOnly').textContent = isDark ? '☀️' : '🌙';
+    }
+
+    function cycleViewMode() {
+      const grid = document.getElementById('mainGrid');
+      const phone = document.getElementById('phoneCol');
+      const hw = document.getElementById('hwCol');
+      const btn = document.getElementById('btnViewMode');
+      if (state.viewMode === 'split') {
+        state.viewMode = 'app'; grid.className = 'main-grid app-only-view'; phone.classList.remove('hidden'); hw.classList.add('hidden'); btn.textContent = '📱 Vue : Écran seul';
+      } else if (state.viewMode === 'app') {
+        state.viewMode = 'hw'; grid.className = 'main-grid hw-only-view'; phone.classList.add('hidden'); hw.classList.remove('hidden'); btn.textContent = '🔧 Vue : Matériel seul';
+      } else {
+        state.viewMode = 'split'; grid.className = 'main-grid split-view'; phone.classList.remove('hidden'); hw.classList.remove('hidden'); btn.textContent = '📱 Vue : Écran + Matériel';
+      }
+    }
+
+    function resetDemo() {
+      resetTimer();
+      state.inbox = [];
+      Object.values(state.routines).forEach(arr => arr.forEach(s => { s.done = false; }));
+      openProfileWelcome();
+      showToast('Prototype réinitialisé');
+    }
+
+    setInterval(() => {
+      if (state.timerRunning && state.timerSeconds > 0) {
+        state.timerSeconds--;
+        updateDialVisual();
+        if (state.timerSeconds === 0) {
+          state.timerRunning = false;
+          updateDialVisual();
+          triggerPush('Fin du minuteur CapKid', 'Le temps imparti est écoulé.');
+        }
+      }
+    }, 1000);
+
+    initDialTicks();
+    updateDialVisual();
+    openProfileWelcome();
+    logHw('Système CapKid prêt (XIAO nRF52840 + BLE)');
+  </script>
+</body>
+</html>

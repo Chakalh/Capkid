@@ -1,0 +1,147 @@
+import type { ChildAccount, OAuthProvider, ParentRole, ProfileId, UserProfile } from '../types/capkid';
+
+export const MAX_PARENT_PIN_ATTEMPTS = 5;
+
+export interface AuthVerificationResult {
+  success: boolean;
+  reason?: string;
+  lockedOut?: boolean;
+  attemptsRemaining?: number;
+}
+
+export const AuthService = {
+  isParentProfile(profileId: ProfileId | null): profileId is ParentRole {
+    return profileId === 'maman' || profileId === 'papa';
+  },
+
+  requiresFirstTimeOAuth(profileId: ProfileId, parents: Record<ParentRole, UserProfile>): boolean {
+    if (!this.isParentProfile(profileId)) return false;
+    return !parents[profileId].firstLoginDone;
+  },
+
+  validatePinFormat(pin: string): boolean {
+    return /^\d{4}$/.test(pin.trim());
+  },
+
+  verifyPin(
+    profileId: ProfileId,
+    enteredPin: string,
+    parents: Record<ParentRole, UserProfile>,
+    kids: ChildAccount[],
+  ): AuthVerificationResult {
+    if (this.isParentProfile(profileId)) {
+      const parent = parents[profileId];
+      if (parent.pinLockedOut || parent.failedPinAttempts >= MAX_PARENT_PIN_ATTEMPTS) {
+        return {
+          success: false,
+          lockedOut: true,
+          attemptsRemaining: 0,
+          reason: 'Profil verrouillé après 5 essais. Vérification Google ou Apple requise.',
+        };
+      }
+
+      if (!this.validatePinFormat(enteredPin)) {
+        return { success: false, reason: 'Le code PIN doit contenir exactement 4 chiffres.' };
+      }
+
+      if (parent.pin === enteredPin) {
+        return { success: true, attemptsRemaining: MAX_PARENT_PIN_ATTEMPTS };
+      }
+
+      const nextAttempts = parent.failedPinAttempts + 1;
+      const lockedOut = nextAttempts >= MAX_PARENT_PIN_ATTEMPTS;
+      const remaining = Math.max(0, MAX_PARENT_PIN_ATTEMPTS - nextAttempts);
+      return {
+        success: false,
+        lockedOut,
+        attemptsRemaining: remaining,
+        reason: lockedOut
+          ? '5 essais incorrects : vérification d’identité OAuth requise.'
+          : `Code PIN incorrect (${remaining} essai${remaining > 1 ? 's' : ''} restant${remaining > 1 ? 's' : ''}).`,
+      };
+    }
+
+    if (!this.validatePinFormat(enteredPin)) {
+      return { success: false, reason: 'Le code PIN doit contenir exactement 4 chiffres.' };
+    }
+
+    const child = kids.find((k) => k.id === profileId);
+    if (!child) {
+      return { success: false, reason: 'Profil enfant introuvable.' };
+    }
+    return child.pin === enteredPin
+      ? { success: true }
+      : { success: false, reason: 'Code PIN enfant incorrect.' };
+  },
+
+  applyFailedPinAttempt(profile: UserProfile): UserProfile {
+    const nextAttempts = Math.min(MAX_PARENT_PIN_ATTEMPTS, (profile.failedPinAttempts ?? 0) + 1);
+    return {
+      ...profile,
+      failedPinAttempts: nextAttempts,
+      pinLockedOut: nextAttempts >= MAX_PARENT_PIN_ATTEMPTS,
+    };
+  },
+
+  resetPinLockout(profile: UserProfile): UserProfile {
+    return {
+      ...profile,
+      failedPinAttempts: 0,
+      pinLockedOut: false,
+    };
+  },
+
+  verifyOAuthIdentityMatch(
+    profile: UserProfile,
+    authenticatedUid: string,
+    authenticatedEmail: string,
+  ): boolean {
+    if (!profile.firebaseUid && !profile.oauthEmail) return true;
+    if (profile.firebaseUid && profile.firebaseUid === authenticatedUid) return true;
+    if (
+      profile.oauthEmail &&
+      authenticatedEmail &&
+      profile.oauthEmail.toLowerCase() === authenticatedEmail.toLowerCase()
+    ) {
+      return true;
+    }
+    return false;
+  },
+
+  completeOAuthLink(
+    profile: UserProfile,
+    provider: OAuthProvider,
+    meta?: { uid?: string; email?: string; displayName?: string },
+  ): UserProfile {
+    return {
+      ...profile,
+      firstLoginDone: true,
+      oauthProvider: provider,
+      firebaseUid: meta?.uid ?? profile.firebaseUid,
+      oauthEmail: meta?.email ?? profile.oauthEmail,
+      oauthDisplayName: meta?.displayName ?? profile.oauthDisplayName,
+      failedPinAttempts: 0,
+      pinLockedOut: false,
+    };
+  },
+
+  async verifyBiometric(
+    profile: UserProfile,
+    method: 'Face ID' | 'Touch ID / Empreinte',
+  ): Promise<AuthVerificationResult> {
+    if (profile.pinLockedOut || profile.failedPinAttempts >= MAX_PARENT_PIN_ATTEMPTS) {
+      return {
+        success: false,
+        lockedOut: true,
+        reason: 'Biométrie bloquée après 5 échecs PIN. Vérification OAuth requise.',
+      };
+    }
+    if (!profile.biometricEnabled) {
+      return { success: false, reason: 'Biométrie désactivée pour ce profil.' };
+    }
+    return {
+      success: true,
+      reason: `Déverrouillé via ${method}`,
+    };
+  },
+};

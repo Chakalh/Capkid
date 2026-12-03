@@ -1,0 +1,142 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated parent OAuth account binding (Google or Apple) for CapKid.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Parent role in the family workspace.",
+          "enum": ["maman", "papa"]
+        },
+        "provider": {
+          "type": "string",
+          "description": "Federated OAuth provider identifier.",
+          "enum": ["google.com", "apple.com"]
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name returned by Google or Apple.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "familyId": {
+          "type": "string",
+          "description": "Shared family workspace identifier.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "linkedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO timestamp when the account was linked.",
+          "minLength": 10,
+          "maxLength": 40
+        }
+      },
+      "required": ["uid", "role", "provider", "displayName", "email", "familyId", "linkedAt"]
+    },
+    "FamilyWorkspace": {
+      "title": "FamilyWorkspace",
+      "description": "Shared family settings and authorized parent UIDs (max 4).",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorizedUids": { "type": "array", "description": "Bounded list of up to 4 parent UIDs." },
+        "familyMode": { "type": "string", "enum": ["together", "alternating"] },
+        "custodyParent": { "type": "string", "enum": ["Maman", "Papa"] },
+        "schoolZone": { "type": "string", "enum": ["Zone A", "Zone B", "Zone C"] },
+        "watchPrivacy": { "type": "string", "enum": ["complet", "discret", "prive"] },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": ["familyId", "ownerUid", "authorizedUids", "familyMode", "custodyParent", "schoolZone", "watchPrivacy", "updatedAt"]
+    },
+    "FamilyEvent": {
+      "title": "FamilyEvent",
+      "description": "Synchronized calendar appointment with DRV2605L haptic signature.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorizedUids": { "type": "array" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "maxLength": 20 },
+        "time": { "type": "string", "maxLength": 10 },
+        "vibSignature": { "type": "string", "enum": ["transition_douce", "fin_decompte", "rappel_rdv", "urgent_parent"] },
+        "createdBy": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerUid", "authorizedUids", "title", "date", "time", "vibSignature"]
+    },
+    "FamilyRoutineStep": {
+      "title": "FamilyRoutineStep",
+      "description": "Synchronized routine step across Parent and Child spaces.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorizedUids": { "type": "array" },
+        "period": { "type": "string", "enum": ["matin", "apres_ecole", "soir"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetTime": { "type": "string", "maxLength": 10 },
+        "durationMinutes": { "type": "integer" },
+        "done": { "type": "boolean" },
+        "order": { "type": "integer" }
+      },
+      "required": ["id", "ownerUid", "authorizedUids", "period", "title", "targetTime", "durationMinutes", "done", "order"]
+    },
+    "FamilyInboxItem": {
+      "title": "FamilyInboxItem",
+      "description": "Message, note, activity, or document sent from the Child space to Parents.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorizedUids": { "type": "array" },
+        "type": { "type": "string", "enum": ["Note", "Message", "Activité", "Document"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "timestamp": { "type": "string", "maxLength": 20 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "fileSize": { "type": "string", "maxLength": 32 },
+        "read": { "type": "boolean" }
+      },
+      "required": ["id", "ownerUid", "authorizedUids", "type", "text", "timestamp", "read"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private parent OAuth profile records isolated strictly to each authenticated owner."
+    },
+    "/families/{familyId}": {
+      "schema": { "$ref": "#/entities/FamilyWorkspace" },
+      "description": "Shared family settings and membership."
+    },
+    "/families/{familyId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/FamilyEvent" },
+      "description": "Family calendar events synchronized in real time."
+    },
+    "/families/{familyId}/routines/{stepId}": {
+      "schema": { "$ref": "#/entities/FamilyRoutineStep" },
+      "description": "Family routine steps synchronized between parents and children."
+    },
+    "/families/{familyId}/inbox/{itemId}": {
+      "schema": { "$ref": "#/entities/FamilyInboxItem" },
+      "description": "Child-to-parent notes, messages, and document notifications."
+    }
+  }
+}

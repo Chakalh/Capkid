@@ -1,0 +1,200 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidAuthorizedUids(uids) {
+      return uids is list
+        && uids.size() >= 1
+        && uids.size() <= 4
+        && uids[0] is string
+        && isValidId(uids[0]);
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'role', 'provider', 'displayName', 'email', 'familyId', 'linkedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'provider', 'displayName', 'email', 'familyId', 'linkedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.role in ['maman', 'papa']
+        && data.provider in ['google.com', 'apple.com']
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isValidId(data.familyId)
+        && data.linkedAt is string && data.linkedAt.size() >= 10 && data.linkedAt.size() <= 40;
+    }
+
+    function isValidFamilyWorkspace(data, familyId) {
+      return data.keys().hasAll(['familyId', 'ownerUid', 'authorizedUids', 'familyMode', 'custodyParent', 'schoolZone', 'watchPrivacy', 'updatedAt'])
+        && data.keys().hasOnly(['familyId', 'ownerUid', 'authorizedUids', 'familyMode', 'custodyParent', 'schoolZone', 'watchPrivacy', 'updatedAt'])
+        && isValidId(data.familyId) && data.familyId == familyId
+        && isValidId(data.ownerUid)
+        && isValidAuthorizedUids(data.authorizedUids)
+        && data.familyMode in ['together', 'alternating']
+        && data.custodyParent in ['Maman', 'Papa']
+        && data.schoolZone in ['Zone A', 'Zone B', 'Zone C']
+        && data.watchPrivacy in ['complet', 'discret', 'prive']
+        && data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
+    }
+
+    function isValidFamilyEvent(data, eventId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'authorizedUids', 'title', 'date', 'time', 'vibSignature'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'authorizedUids', 'title', 'date', 'time', 'vibSignature', 'createdBy'])
+        && isValidId(data.id) && data.id == eventId
+        && isValidId(data.ownerUid)
+        && isValidAuthorizedUids(data.authorizedUids)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.date is string && data.date.size() >= 4 && data.date.size() <= 20
+        && data.time is string && data.time.size() >= 3 && data.time.size() <= 10
+        && data.vibSignature in ['transition_douce', 'fin_decompte', 'rappel_rdv', 'urgent_parent']
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 40));
+    }
+
+    function isValidRoutineStep(data, stepId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'authorizedUids', 'period', 'title', 'targetTime', 'durationMinutes', 'done', 'order'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'authorizedUids', 'period', 'title', 'targetTime', 'durationMinutes', 'done', 'order'])
+        && isValidId(data.id) && data.id == stepId
+        && isValidId(data.ownerUid)
+        && isValidAuthorizedUids(data.authorizedUids)
+        && data.period in ['matin', 'apres_ecole', 'soir']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.targetTime is string && data.targetTime.size() >= 3 && data.targetTime.size() <= 10
+        && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 180
+        && data.done is bool
+        && data.order is int && data.order >= 0 && data.order <= 200;
+    }
+
+    function isValidInboxItem(data, itemId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'authorizedUids', 'type', 'text', 'timestamp', 'read'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'authorizedUids', 'type', 'text', 'timestamp', 'fileName', 'fileSize', 'read'])
+        && isValidId(data.id) && data.id == itemId
+        && isValidId(data.ownerUid)
+        && isValidAuthorizedUids(data.authorizedUids)
+        && data.type in ['Note', 'Message', 'Activité', 'Document']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && data.timestamp is string && data.timestamp.size() >= 3 && data.timestamp.size() <= 20
+        && data.read is bool
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 160))
+        && (!('fileSize' in data) || (data.fileSize is string && data.fileSize.size() <= 32));
+    }
+
+    function isFamilyAuthorized(familyId) {
+      return isSignedIn()
+        && isValidId(familyId)
+        && exists(/databases/$(database)/documents/families/$(familyId))
+        && request.auth.uid in get(/databases/$(database)/documents/families/$(familyId)).data.authorizedUids;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId && isValidUserAccount(incoming());
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'provider', 'displayName', 'email', 'familyId', 'linkedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /families/{familyId} {
+      allow get: if isSignedIn() && isValidId(familyId) && request.auth.uid in existing().authorizedUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.authorizedUids;
+      allow create: if isVerifiedUser()
+        && isValidId(familyId)
+        && isValidFamilyWorkspace(incoming(), familyId)
+        && incoming().ownerUid == request.auth.uid
+        && request.auth.uid in incoming().authorizedUids;
+      allow update: if isVerifiedUser()
+        && isValidId(familyId)
+        && request.auth.uid in existing().authorizedUids
+        && isValidFamilyWorkspace(incoming(), familyId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().familyId == existing().familyId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['authorizedUids', 'familyMode', 'custodyParent', 'schoolZone', 'watchPrivacy', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(familyId) && existing().ownerUid == request.auth.uid;
+
+      match /events/{eventId} {
+        allow get: if isValidId(eventId) && isFamilyAuthorized(familyId);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.authorizedUids;
+        allow create: if isVerifiedUser()
+          && isValidId(eventId)
+          && isFamilyAuthorized(familyId)
+          && isValidFamilyEvent(incoming(), eventId)
+          && incoming().ownerUid == request.auth.uid
+          && request.auth.uid in incoming().authorizedUids;
+        allow update: if isVerifiedUser()
+          && isValidId(eventId)
+          && isFamilyAuthorized(familyId)
+          && isValidFamilyEvent(incoming(), eventId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'time', 'vibSignature', 'authorizedUids']);
+        allow delete: if isVerifiedUser() && isValidId(eventId) && isFamilyAuthorized(familyId);
+      }
+
+      match /routines/{stepId} {
+        allow get: if isValidId(stepId) && isFamilyAuthorized(familyId);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.authorizedUids;
+        allow create: if isVerifiedUser()
+          && isValidId(stepId)
+          && isFamilyAuthorized(familyId)
+          && isValidRoutineStep(incoming(), stepId)
+          && incoming().ownerUid == request.auth.uid
+          && request.auth.uid in incoming().authorizedUids;
+        allow update: if isVerifiedUser()
+          && isValidId(stepId)
+          && isFamilyAuthorized(familyId)
+          && isValidRoutineStep(incoming(), stepId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly(['period', 'title', 'targetTime', 'durationMinutes', 'done', 'order', 'authorizedUids']);
+        allow delete: if isVerifiedUser() && isValidId(stepId) && isFamilyAuthorized(familyId);
+      }
+
+      match /inbox/{itemId} {
+        allow get: if isValidId(itemId) && isFamilyAuthorized(familyId);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.authorizedUids;
+        allow create: if isVerifiedUser()
+          && isValidId(itemId)
+          && isFamilyAuthorized(familyId)
+          && isValidInboxItem(incoming(), itemId)
+          && incoming().ownerUid == request.auth.uid
+          && request.auth.uid in incoming().authorizedUids;
+        allow update: if isVerifiedUser()
+          && isValidId(itemId)
+          && isFamilyAuthorized(familyId)
+          && isValidInboxItem(incoming(), itemId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isVerifiedUser() && isValidId(itemId) && isFamilyAuthorized(familyId);
+      }
+    }
+  }
+}

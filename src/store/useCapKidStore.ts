@@ -1,0 +1,1206 @@
+import { create } from 'zustand';
+import { createInitialCapKidData, DEFAULT_BLE_UUIDS } from '../data/schoolHolidays';
+import { AuthService } from '../services/AuthService';
+import { BleManagerService } from '../services/BleManagerService';
+import { FirebaseAuthService } from '../services/FirebaseAuthService';
+import { firestoreSync } from '../services/FirestoreSyncService';
+import { OfflineDbService } from '../services/OfflineDbService';
+import { PushNotificationService } from '../services/PushNotificationService';
+import { StorageService } from '../services/StorageService';
+import { createSyncService } from '../services/SyncService';
+import { getDefaultSdkForPlatform, WatchNotificationService } from '../services/WatchNotificationService';
+import type {
+  BleDeviceState,
+  BleUuidConfig,
+  CalendarEvent,
+  CapKidPersistedData,
+  ChildAccount,
+  ChildInboxItem,
+  CustodyParent,
+  FamilyMode,
+  HapticSignatureId,
+  HardwareLogEntry,
+  KidTabId,
+  OAuthProvider,
+  ParentRole,
+  ParentTabId,
+  ProfileId,
+  RoutinePeriod,
+  RoutineStep,
+  SchoolZone,
+  ThemeMode,
+  ViewMode,
+  WatchNotificationPayload,
+  WatchPlatform,
+  WatchPrivacyLevel,
+  WatchSdkConfig,
+} from '../types/capkid';
+
+export type AuthStep = 'welcome' | 'oauth' | 'lock' | 'active';
+export type CloudSyncStatus = 'offline' | 'syncing' | 'synced';
+
+interface PushNotificationState {
+  visible: boolean;
+  title: string;
+  body: string;
+}
+
+interface CapKidStore extends CapKidPersistedData {
+  splashVisible: boolean;
+  authStep: AuthStep;
+  pendingProfileId: ProfileId | null;
+  activeProfileId: ProfileId | null;
+  parentTab: ParentTabId;
+  kidTab: KidTabId;
+  viewMode: ViewMode;
+  docsModalOpen: boolean;
+  oauthLoading: OAuthProvider | null;
+  oauthError: string | null;
+  cloudSyncStatus: CloudSyncStatus;
+  pushPermission: NotificationPermission | 'unsupported';
+
+  toastMessage: string | null;
+  pushBanner: PushNotificationState;
+  lastWatchPayload: WatchNotificationPayload;
+
+  ble: BleDeviceState;
+  hwLogs: HardwareLogEntry[];
+
+  dismissSplash: () => void;
+  setViewMode: (mode: ViewMode) => void;
+  setDocsModalOpen: (open: boolean) => void;
+  openProfileWelcome: () => void;
+  selectProfile: (id: ProfileId) => void;
+  signInFirstTimeOAuth: (provider: OAuthProvider) => Promise<void>;
+  unlockLockedOutParentWithOAuth: (provider: OAuthProvider) => Promise<void>;
+  clearOAuthError: () => void;
+  unlockWithPin: (pin: string) => { success: boolean; reason?: string; lockedOut?: boolean };
+  unlockWithBiometric: (method: 'Face ID' | 'Touch ID / Empreinte') => Promise<void>;
+  quickOpenKid: () => void;
+  simulateFirstTimeOAuthReset: () => void;
+
+  setParentTab: (tab: ParentTabId) => void;
+  setKidTab: (tab: KidTabId) => void;
+  toggleTheme: () => void;
+  showToast: (msg: string) => void;
+  hidePushBanner: () => void;
+  triggerNotification: (title: string, body: string) => void;
+  enableBackgroundPush: () => Promise<void>;
+
+  setFamilyId: (familyId: string) => Promise<void>;
+  connectCloudSync: () => Promise<void>;
+  setFamilyMode: (mode: FamilyMode) => void;
+  setCustodyParent: (parent: CustodyParent) => void;
+  setSchoolZone: (zone: SchoolZone) => void;
+  setWatchPrivacy: (privacy: WatchPrivacyLevel) => void;
+  addEvent: (ev: Omit<CalendarEvent, 'id'>) => void;
+  deleteEvent: (id: string) => void;
+
+  addRoutineStep: (period: RoutinePeriod, title: string, targetTime: string, durationMinutes: number) => void;
+  updateRoutineStep: (period: RoutinePeriod, stepId: string, patch: Partial<Pick<RoutineStep, 'title' | 'targetTime' | 'durationMinutes'>>) => void;
+  moveRoutineStep: (period: RoutinePeriod, stepId: string, direction: 'up' | 'down') => void;
+  deleteRoutineStep: (period: RoutinePeriod, stepId: string) => void;
+  toggleKidRoutineStep: (period: RoutinePeriod, stepId: string) => void;
+  renameVibSignature: (id: HapticSignatureId, newLabel: string) => void;
+
+  addPairedDevice: (name: string, type: string, platform: WatchPlatform) => void;
+  updateDeviceSdk: (id: string, sdkConfig: WatchSdkConfig) => void;
+  toggleDeviceConnection: (id: string) => void;
+  removePairedDevice: (id: string) => void;
+  updateBleUuids: (uuids: BleUuidConfig) => boolean;
+  resetBleUuids: () => void;
+  createKidAccount: (name: string, pin: string, avatar: string) => boolean;
+  updateKidPin: (kidId: string, pin: string) => boolean;
+  updateParentPin: (role: ParentRole, pin: string) => boolean;
+  toggleParentBiometric: (role: ParentRole) => void;
+
+  addKidActivity: (title: string, slot: string) => void;
+  sendKidInboxItem: (item: Omit<ChildInboxItem, 'id' | 'timestamp' | 'read'>) => void;
+  markInboxItemRead: (id: string) => void;
+
+  setTimerSeconds: (seconds: number, fromHardwareEncoder?: boolean) => void;
+  adjustTimerMinutes: (deltaMinutes: number) => void;
+  toggleTimerRunning: () => void;
+  resetTimerZero: () => void;
+  tickTimerSecond: () => void;
+  triggerHapticTest: (signatureId?: HapticSignatureId) => void;
+  simulateBraceletAck: () => void;
+  attemptWebBluetoothPair: () => Promise<void>;
+  clearHwLogs: () => void;
+  addHwLog: (source: HardwareLogEntry['source'], message: string) => void;
+  resetDemo: () => void;
+}
+
+function applyThemeToDom(theme: ThemeMode) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }
+}
+
+const initialPersisted = StorageService.load();
+applyThemeToDom(initialPersisted.settings.theme);
+
+let toastTimeout: ReturnType<typeof setTimeout> | null = null;
+let pushTimeout: ReturnType<typeof setTimeout> | null = null;
+
+function pickPersisted(state: CapKidStore): CapKidPersistedData {
+  return {
+    parents: state.parents,
+    kids: state.kids,
+    settings: state.settings,
+    bleUuids: state.bleUuids,
+    vibConfigs: state.vibConfigs,
+    events: state.events,
+    routines: state.routines,
+    kidActivities: state.kidActivities,
+    devices: state.devices,
+    inbox: state.inbox,
+  };
+}
+
+let syncService: ReturnType<typeof createSyncService> | null = null;
+
+function persistAndSync(state: CapKidStore) {
+  const snapshot = pickPersisted(state);
+  StorageService.save(snapshot);
+  void OfflineDbService.saveSnapshot(snapshot);
+  syncService?.broadcast(snapshot);
+}
+
+export const useCapKidStore = create<CapKidStore>((set, get) => {
+  syncService = createSyncService((remoteData) => {
+    applyThemeToDom(remoteData.settings.theme);
+    set({
+      ...remoteData,
+    });
+  });
+
+  void OfflineDbService.loadSnapshot().then((cached) => {
+    if (cached && cached.bleUuids && cached.parents) {
+      applyThemeToDom(cached.settings.theme);
+      set((s) => ({
+        ...s,
+        ...cached,
+        bleUuids: cached.bleUuids || DEFAULT_BLE_UUIDS,
+      }));
+    }
+  });
+
+  void PushNotificationService.registerServiceWorker();
+
+  const makeLog = (source: HardwareLogEntry['source'], message: string): HardwareLogEntry => ({
+    id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: new Date().toTimeString().slice(0, 8),
+    source,
+    message,
+  });
+
+  const attachCloudListeners = (familyId: string) => {
+    firestoreSync.subscribe(familyId, {
+      onSettingsUpdate: (patch) => {
+        set((s) => ({
+          settings: { ...s.settings, ...patch },
+          cloudSyncStatus: 'synced',
+        }));
+      },
+      onEventsUpdate: (events) => {
+        set({ events, cloudSyncStatus: 'synced' });
+        persistAndSync(get());
+      },
+      onRoutinesUpdate: (routines) => {
+        set({ routines, cloudSyncStatus: 'synced' });
+        persistAndSync(get());
+      },
+      onInboxUpdate: (inbox) => {
+        set({ inbox, cloudSyncStatus: 'synced' });
+        persistAndSync(get());
+      },
+      onLog: (msg) => {
+        set((s) => ({
+          cloudSyncStatus: 'synced',
+          hwLogs: [makeLog('SYNC', msg), ...s.hwLogs].slice(0, 60),
+        }));
+      },
+    });
+  };
+
+  return {
+    ...initialPersisted,
+    bleUuids: initialPersisted.bleUuids || { ...DEFAULT_BLE_UUIDS },
+
+    splashVisible: true,
+    authStep: 'welcome',
+    pendingProfileId: null,
+    activeProfileId: null,
+    parentTab: 'agenda',
+    kidTab: 'routines',
+    viewMode: 'split',
+    docsModalOpen: false,
+    oauthLoading: null,
+    oauthError: null,
+    cloudSyncStatus: 'offline',
+    pushPermission: PushNotificationService.getPermissionStatus(),
+
+    toastMessage: null,
+    pushBanner: { visible: false, title: '', body: '' },
+    lastWatchPayload: WatchNotificationService.buildWatchRelayPayload(
+      'CapKid prêt',
+      'En attente de rappel ou décompte',
+      initialPersisted.settings.watchPrivacy,
+      initialPersisted.devices,
+    ),
+
+    ble: {
+      mode: 'simulator',
+      timerConnected: true,
+      braceletConnected: true,
+      watchConnected: initialPersisted.devices.some((d) => d.connected && d.platform !== 'BLE CapKid'),
+      timerSeconds: 0,
+      timerTargetSeconds: 0,
+      timerRunning: false,
+      telemetry: BleManagerService.computeSimulatedTelemetry(0, false, false),
+      lastHapticLabel: 'Aucune vibration active',
+      lastHapticEffectId: null,
+      lastAckAt: null,
+    },
+
+    hwLogs: [
+      makeLog('BLE-TIMER', 'XIAO nRF52840 CapKid-Timer connecté (24BYJ48 · DRV8834 · ITR8102 · EC11 · INA219)'),
+      makeLog('BLE-BRACELET', 'XIAO nRF52840 CapKid-Bracelet connecté (DRV2605L · Bouton KRS0611)'),
+    ],
+
+    dismissSplash: () => set({ splashVisible: false }),
+    setViewMode: (mode) => set({ viewMode: mode }),
+    setDocsModalOpen: (open) => set({ docsModalOpen: open }),
+
+    showToast: (msg) => {
+      if (toastTimeout) clearTimeout(toastTimeout);
+      set({ toastMessage: msg });
+      toastTimeout = setTimeout(() => {
+        set({ toastMessage: null });
+      }, 2400);
+    },
+
+    hidePushBanner: () => {
+      if (pushTimeout) clearTimeout(pushTimeout);
+      set((s) => ({ pushBanner: { ...s.pushBanner, visible: false } }));
+    },
+
+    triggerNotification: (title, body) => {
+      if (pushTimeout) clearTimeout(pushTimeout);
+      const state = get();
+      const watchPayload = WatchNotificationService.buildWatchRelayPayload(
+        title,
+        body,
+        state.settings.watchPrivacy,
+        state.devices,
+      );
+      set((s) => ({
+        pushBanner: { visible: true, title, body },
+        lastWatchPayload: watchPayload,
+        hwLogs: [
+          makeLog(
+            'WATCH',
+            `SDK (${watchPayload.sdkEnvelopes.map((e) => e.sdkName).join(' + ') || 'Aucun'}) : ${watchPayload.formattedWatchText}`,
+          ),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      void PushNotificationService.dispatchParentPush(
+        state.settings.familyId,
+        title,
+        body,
+        state.settings.watchPrivacy,
+      ).then((res) => {
+        if (res.dispatchedServer || res.dispatchedSystemNotification) {
+          set((s) => ({
+            hwLogs: [
+              makeLog(
+                'PUSH',
+                `Relais Push (${res.channel}${res.dispatchedSystemNotification ? ' + OS Notification' : ''}) : ${title}`,
+              ),
+              ...s.hwLogs,
+            ].slice(0, 60),
+          }));
+        }
+      });
+      pushTimeout = setTimeout(() => {
+        set((s) => ({ pushBanner: { ...s.pushBanner, visible: false } }));
+      }, 3600);
+    },
+
+    enableBackgroundPush: async () => {
+      const state = get();
+      const role = state.activeProfileId || 'maman';
+      const res = await PushNotificationService.requestPermissionAndRegister(
+        state.settings.familyId,
+        role,
+      );
+      set((s) => ({
+        pushPermission: res.permission,
+        hwLogs: [
+          makeLog(
+            'PUSH',
+            `Notifications arrière-plan : permission=${res.permission}, serveur=${res.registeredOnServer ? 'enregistré' : 'local'}`,
+          ),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      get().showToast(
+        res.permission === 'granted'
+          ? 'Notifications Push activées (Service Worker + Serveur)'
+          : 'Autorisation de notification refusée ou indisponible',
+      );
+    },
+
+    openProfileWelcome: () =>
+      set({
+        authStep: 'welcome',
+        pendingProfileId: null,
+        oauthError: null,
+        oauthLoading: null,
+      }),
+
+    selectProfile: (id) => {
+      const state = get();
+      if (AuthService.requiresFirstTimeOAuth(id, state.parents)) {
+        set({ pendingProfileId: id, authStep: 'oauth', oauthError: null, oauthLoading: null });
+        return;
+      }
+      set({ pendingProfileId: id, authStep: 'lock', oauthError: null });
+    },
+
+    clearOAuthError: () => set({ oauthError: null }),
+
+    signInFirstTimeOAuth: async (provider) => {
+      const state = get();
+      const id = state.pendingProfileId;
+      if (!AuthService.isParentProfile(id) || state.oauthLoading) return;
+
+      set({ oauthLoading: provider, oauthError: null });
+      try {
+        const result =
+          provider === 'Google'
+            ? await FirebaseAuthService.signInParentWithGoogle(id, state.settings.familyId)
+            : await FirebaseAuthService.signInParentWithApple(id, state.settings.familyId);
+
+        const updatedParent = AuthService.completeOAuthLink(
+          get().parents[id],
+          result.provider,
+          {
+            uid: result.uid,
+            email: result.email,
+            displayName: result.displayName,
+          },
+        );
+
+        set((s) => ({
+          parents: { ...s.parents, [id]: updatedParent },
+          activeProfileId: id,
+          authStep: 'active',
+          parentTab: 'agenda',
+          oauthLoading: null,
+          oauthError: null,
+          hwLogs: [
+            makeLog(
+              'AUTH',
+              `Firebase ${result.provider} vérifié pour ${updatedParent.name} (${result.email})`,
+            ),
+            ...s.hwLogs,
+          ].slice(0, 60),
+        }));
+        persistAndSync(get());
+        await get().connectCloudSync();
+        get().showToast(`Compte ${result.provider} vérifié (${result.email})`);
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : `Impossible de finaliser la connexion ${provider}.`;
+        set((s) => ({
+          oauthLoading: null,
+          oauthError: message,
+          hwLogs: [makeLog('AUTH', `Erreur OAuth ${provider} : ${message}`), ...s.hwLogs].slice(0, 60),
+        }));
+      }
+    },
+
+    unlockLockedOutParentWithOAuth: async (provider) => {
+      const state = get();
+      const id = state.pendingProfileId;
+      if (!AuthService.isParentProfile(id) || state.oauthLoading) return;
+
+      set({ oauthLoading: provider, oauthError: null });
+      try {
+        const result =
+          provider === 'Google'
+            ? await FirebaseAuthService.signInParentWithGoogle(id, state.settings.familyId)
+            : await FirebaseAuthService.signInParentWithApple(id, state.settings.familyId);
+
+        const currentParent = get().parents[id];
+        if (!AuthService.verifyOAuthIdentityMatch(currentParent, result.uid, result.email)) {
+          throw new Error(
+            `Ce compte (${result.email}) ne correspond pas à l'identité liée au profil ${currentParent.name} (${currentParent.oauthEmail}).`,
+          );
+        }
+
+        const unlockedParent = AuthService.completeOAuthLink(
+          AuthService.resetPinLockout(currentParent),
+          result.provider,
+          {
+            uid: result.uid,
+            email: result.email,
+            displayName: result.displayName,
+          },
+        );
+
+        set((s) => ({
+          parents: { ...s.parents, [id]: unlockedParent },
+          activeProfileId: id,
+          authStep: 'active',
+          parentTab: 'agenda',
+          oauthLoading: null,
+          oauthError: null,
+          hwLogs: [
+            makeLog(
+              'AUTH',
+              `Déblocage après 5 échecs validé par OAuth ${result.provider} (${result.email})`,
+            ),
+            ...s.hwLogs,
+          ].slice(0, 60),
+        }));
+        persistAndSync(get());
+        await get().connectCloudSync();
+        get().showToast(`Identité ${result.provider} vérifiée · Profil débloqué`);
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : `Vérification ${provider} échouée.`;
+        set((s) => ({
+          oauthLoading: null,
+          oauthError: message,
+          hwLogs: [makeLog('AUTH', `Échec déblocage OAuth : ${message}`), ...s.hwLogs].slice(0, 60),
+        }));
+      }
+    },
+
+    unlockWithPin: (pin) => {
+      const state = get();
+      const id = state.pendingProfileId;
+      if (!id) return { success: false, reason: 'Aucun profil sélectionné.' };
+
+      const res = AuthService.verifyPin(id, pin, state.parents, state.kids);
+      const isParent = AuthService.isParentProfile(id);
+
+      if (!res.success) {
+        if (isParent && !state.parents[id].pinLockedOut) {
+          const updatedParent = AuthService.applyFailedPinAttempt(state.parents[id]);
+          set((s) => ({
+            parents: { ...s.parents, [id]: updatedParent },
+            hwLogs: [
+              makeLog(
+                'AUTH',
+                updatedParent.pinLockedOut
+                  ? `Profil ${updatedParent.name} verrouillé après 5 échecs PIN — OAuth requis`
+                  : `Échec PIN ${updatedParent.name} (${updatedParent.failedPinAttempts}/5)`,
+              ),
+              ...s.hwLogs,
+            ].slice(0, 60),
+          }));
+          persistAndSync(get());
+        }
+        return res;
+      }
+
+      if (isParent) {
+        const resetParent = AuthService.resetPinLockout(state.parents[id]);
+        set((s) => ({
+          parents: { ...s.parents, [id]: resetParent },
+          activeProfileId: id,
+          authStep: 'active',
+          parentTab: 'agenda',
+          hwLogs: [makeLog('AUTH', `Session déverrouillée par PIN (${resetParent.name})`), ...s.hwLogs].slice(0, 60),
+        }));
+        persistAndSync(get());
+      } else {
+        set((s) => ({
+          activeProfileId: id,
+          authStep: 'active',
+          kidTab: 'routines',
+          hwLogs: [makeLog('AUTH', 'Session Enfant déverrouillée par PIN'), ...s.hwLogs].slice(0, 60),
+        }));
+      }
+      return { success: true };
+    },
+
+    unlockWithBiometric: async (method) => {
+      const state = get();
+      const id = state.pendingProfileId;
+      if (!AuthService.isParentProfile(id)) return;
+      const res = await AuthService.verifyBiometric(state.parents[id], method);
+      if (!res.success) {
+        get().showToast(res.reason || 'Biométrie indisponible');
+        return;
+      }
+      const resetParent = AuthService.resetPinLockout(state.parents[id]);
+      set((s) => ({
+        parents: { ...s.parents, [id]: resetParent },
+        activeProfileId: id,
+        authStep: 'active',
+        parentTab: 'agenda',
+        hwLogs: [
+          makeLog('AUTH', `${resetParent.name} déverrouillé(e) par ${method}`),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      persistAndSync(get());
+      get().showToast(`Déverrouillé par ${method}`);
+    },
+
+    quickOpenKid: () => {
+      const firstKid = get().kids[0];
+      if (!firstKid) return;
+      set({
+        splashVisible: false,
+        pendingProfileId: firstKid.id,
+        activeProfileId: firstKid.id,
+        authStep: 'active',
+        kidTab: 'routines',
+      });
+    },
+
+    simulateFirstTimeOAuthReset: () => {
+      void FirebaseAuthService.signOutSession();
+      firestoreSync.unsubscribe();
+      set((s) => ({
+        parents: {
+          maman: {
+            ...s.parents.maman,
+            firstLoginDone: false,
+            oauthEmail: undefined,
+            firebaseUid: undefined,
+            failedPinAttempts: 0,
+            pinLockedOut: false,
+          },
+          papa: {
+            ...s.parents.papa,
+            firstLoginDone: false,
+            oauthEmail: undefined,
+            firebaseUid: undefined,
+            failedPinAttempts: 0,
+            pinLockedOut: false,
+          },
+        },
+        authStep: 'welcome',
+        pendingProfileId: null,
+        oauthError: null,
+        oauthLoading: null,
+        cloudSyncStatus: 'offline',
+      }));
+      persistAndSync(get());
+      get().showToast('Mode 1ère connexion OAuth2 réelle activé pour Maman & Papa');
+    },
+
+    setParentTab: (tab) => set({ parentTab: tab }),
+    setKidTab: (tab) => set({ kidTab: tab }),
+
+    toggleTheme: () => {
+      set((s) => {
+        const nextTheme: ThemeMode = s.settings.theme === 'light' ? 'dark' : 'light';
+        applyThemeToDom(nextTheme);
+        return {
+          settings: { ...s.settings, theme: nextTheme },
+        };
+      });
+      persistAndSync(get());
+    },
+
+    setFamilyId: async (familyId) => {
+      const clean = familyId.trim().replace(/[^a-zA-Z0-9_-]/g, '-');
+      if (!clean) return;
+      set((s) => ({
+        settings: { ...s.settings, familyId: clean },
+      }));
+      persistAndSync(get());
+      await get().connectCloudSync();
+    },
+
+    connectCloudSync: async () => {
+      const state = get();
+      set({ cloudSyncStatus: 'syncing' });
+      try {
+        const ok = await firestoreSync.ensureFamilyWorkspace(state.settings.familyId, pickPersisted(state));
+        if (ok) {
+          attachCloudListeners(state.settings.familyId);
+          set({ cloudSyncStatus: 'synced' });
+        } else {
+          set({ cloudSyncStatus: 'offline' });
+        }
+      } catch {
+        set({ cloudSyncStatus: 'offline' });
+      }
+    },
+
+    setFamilyMode: (mode) => {
+      set((s) => ({
+        settings: { ...s.settings, familyMode: mode },
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.updateSettings(st.settings.familyId, st.settings);
+    },
+
+    setCustodyParent: (parent) => {
+      set((s) => ({
+        settings: { ...s.settings, custodyParent: parent },
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.updateSettings(st.settings.familyId, st.settings);
+    },
+
+    setSchoolZone: (zone) => {
+      set((s) => ({
+        settings: { ...s.settings, schoolZone: zone },
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.updateSettings(st.settings.familyId, st.settings);
+      get().showToast(`Vacances scolaires : ${zone}`);
+    },
+
+    setWatchPrivacy: (privacy) => {
+      set((s) => ({
+        settings: { ...s.settings, watchPrivacy: privacy },
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.updateSettings(st.settings.familyId, st.settings);
+      get().showToast(`Confidentialité montre : ${privacy}`);
+    },
+
+    addEvent: (ev) => {
+      const createdBy =
+        get().activeProfileId === 'papa' ? 'Papa' : get().activeProfileId === 'maman' ? 'Maman' : 'Parent';
+      const newEv: CalendarEvent = {
+        ...ev,
+        id: `ev_${Date.now()}`,
+        createdBy,
+      };
+      set((s) => ({
+        events: [newEv, ...s.events].sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`)),
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.upsertEvent(st.settings.familyId, newEv);
+      get().triggerNotification('Rendez-vous ajouté', `${ev.title} (${ev.date} à ${ev.time})`);
+    },
+
+    deleteEvent: (id) => {
+      set((s) => ({
+        events: s.events.filter((e) => e.id !== id),
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.removeEvent(st.settings.familyId, id);
+    },
+
+    addRoutineStep: (period, title, targetTime, durationMinutes) => {
+      if (!title.trim()) return;
+      let createdStep: RoutineStep | null = null;
+      set((s) => {
+        const existing = s.routines[period];
+        createdStep = {
+          id: `step_${Date.now()}`,
+          period,
+          title: title.trim(),
+          targetTime: targetTime || '08:00',
+          durationMinutes: Math.max(1, Math.min(60, durationMinutes || 10)),
+          done: false,
+          order: existing.length,
+        };
+        return {
+          routines: {
+            ...s.routines,
+            [period]: [...existing, createdStep],
+          },
+          hwLogs: [makeLog('SYNC', `Étape ajoutée (${period}) : ${createdStep.title}`), ...s.hwLogs].slice(0, 60),
+        };
+      });
+      const st = get();
+      persistAndSync(st);
+      if (createdStep) void firestoreSync.upsertRoutineStep(st.settings.familyId, createdStep);
+      get().showToast('Étape synchronisée avec l’espace Enfant');
+    },
+
+    updateRoutineStep: (period, stepId, patch) => {
+      set((s) => ({
+        routines: {
+          ...s.routines,
+          [period]: s.routines[period].map((st) => (st.id === stepId ? { ...st, ...patch } : st)),
+        },
+      }));
+      const st = get();
+      persistAndSync(st);
+      const updated = st.routines[period].find((x) => x.id === stepId);
+      if (updated) void firestoreSync.upsertRoutineStep(st.settings.familyId, updated);
+    },
+
+    moveRoutineStep: (period, stepId, direction) => {
+      set((s) => {
+        const list = [...s.routines[period]];
+        const idx = list.findIndex((st) => st.id === stepId);
+        if (idx === -1) return s;
+        const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= list.length) return s;
+        const [item] = list.splice(idx, 1);
+        list.splice(targetIdx, 0, item);
+        const reindexed = list.map((st, order) => ({ ...st, order }));
+        return {
+          routines: {
+            ...s.routines,
+            [period]: reindexed,
+          },
+        };
+      });
+      const st = get();
+      persistAndSync(st);
+      st.routines[period].forEach((step) => {
+        void firestoreSync.upsertRoutineStep(st.settings.familyId, step);
+      });
+    },
+
+    deleteRoutineStep: (period, stepId) => {
+      set((s) => ({
+        routines: {
+          ...s.routines,
+          [period]: s.routines[period]
+            .filter((st) => st.id !== stepId)
+            .map((st, order) => ({ ...st, order })),
+        },
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.removeRoutineStep(st.settings.familyId, stepId);
+    },
+
+    toggleKidRoutineStep: (period, stepId) => {
+      const target = get().routines[period].find((st) => st.id === stepId);
+      if (!target) return;
+      const nextDone = !target.done;
+      set((s) => ({
+        routines: {
+          ...s.routines,
+          [period]: s.routines[period].map((st) => (st.id === stepId ? { ...st, done: nextDone } : st)),
+        },
+        hwLogs: [
+          makeLog('SYNC', `Routine enfant ${nextDone ? 'validée' : 'décochée'} : ${target.title}`),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      const st = get();
+      persistAndSync(st);
+      const updated = st.routines[period].find((x) => x.id === stepId);
+      if (updated) void firestoreSync.upsertRoutineStep(st.settings.familyId, updated);
+      if (nextDone) {
+        get().triggerNotification('Étape de routine validée', `${target.title} terminée par l’enfant`);
+        get().triggerHapticTest('transition_douce');
+      }
+    },
+
+    renameVibSignature: (id, newLabel) => {
+      const clean = newLabel.trim();
+      if (!clean) return;
+      set((s) => ({
+        vibConfigs: {
+          ...s.vibConfigs,
+          [id]: { ...s.vibConfigs[id], label: clean },
+        },
+      }));
+      persistAndSync(get());
+      get().showToast(`Signature renommée : ${clean}`);
+    },
+
+    addPairedDevice: (name, type, platform) => {
+      const cleanName = name.trim() || type;
+      const sdkConfig = getDefaultSdkForPlatform(platform);
+      set((s) => {
+        const nextDevices = [
+          ...s.devices,
+          {
+            id: `dev_${Date.now()}`,
+            name: cleanName,
+            type,
+            platform,
+            connected: true,
+            batteryPct: 100,
+            sdkConfig,
+          },
+        ];
+        return {
+          devices: nextDevices,
+          ble: {
+            ...s.ble,
+            watchConnected: nextDevices.some((d) => d.connected && d.platform !== 'BLE CapKid'),
+          },
+          hwLogs: [
+            makeLog('WATCH', `Nouvel appareil associé : ${cleanName} (${sdkConfig.sdkName})`),
+            ...s.hwLogs,
+          ].slice(0, 60),
+        };
+      });
+      persistAndSync(get());
+      get().showToast(`${cleanName} associé (${sdkConfig.sdkName})`);
+    },
+
+    updateDeviceSdk: (id, sdkConfig) => {
+      set((s) => ({
+        devices: s.devices.map((d) => (d.id === id ? { ...d, sdkConfig } : d)),
+      }));
+      persistAndSync(get());
+      get().showToast(`Configuration SDK mise à jour (${sdkConfig.appId})`);
+    },
+
+    toggleDeviceConnection: (id) => {
+      set((s) => {
+        const nextDevices = s.devices.map((d) => (d.id === id ? { ...d, connected: !d.connected } : d));
+        return {
+          devices: nextDevices,
+          ble: {
+            ...s.ble,
+            watchConnected: nextDevices.some((d) => d.connected && d.platform !== 'BLE CapKid'),
+          },
+        };
+      });
+      persistAndSync(get());
+    },
+
+    removePairedDevice: (id) => {
+      set((s) => {
+        const nextDevices = s.devices.filter((d) => d.id !== id);
+        return {
+          devices: nextDevices,
+          ble: {
+            ...s.ble,
+            watchConnected: nextDevices.some((d) => d.connected && d.platform !== 'BLE CapKid'),
+          },
+        };
+      });
+      persistAndSync(get());
+    },
+
+    updateBleUuids: (uuids) => {
+      const allValid = Object.values(uuids).every((u) => BleManagerService.isValidUuid(u));
+      if (!allValid) {
+        get().showToast('Format UUID invalide (attendu : 8-4-4-4-12 hex)');
+        return false;
+      }
+      set((s) => ({
+        bleUuids: { ...uuids },
+        hwLogs: [makeLog('BLE-TIMER', `UUIDs BLE alignés avec firmware (${uuids.timerService.slice(0, 8)}...)`), ...s.hwLogs].slice(0, 60),
+      }));
+      persistAndSync(get());
+      get().showToast('UUIDs BLE enregistrés');
+      return true;
+    },
+
+    resetBleUuids: () => {
+      set({ bleUuids: { ...DEFAULT_BLE_UUIDS } });
+      persistAndSync(get());
+      get().showToast('UUIDs BLE par défaut restaurés');
+    },
+
+    createKidAccount: (name, pin, avatar) => {
+      const cleanName = name.trim();
+      if (!cleanName || !AuthService.validatePinFormat(pin)) {
+        get().showToast('Prénom et code PIN à 4 chiffres requis');
+        return false;
+      }
+      const nextKid: ChildAccount = {
+        id: `kid_${Date.now()}`,
+        name: cleanName,
+        avatar: avatar || '🧒',
+        pin: pin.trim(),
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
+      set((s) => ({
+        kids: [...s.kids, nextKid],
+      }));
+      persistAndSync(get());
+      get().showToast(`Compte enfant ${cleanName} créé`);
+      return true;
+    },
+
+    updateKidPin: (kidId, pin) => {
+      if (!AuthService.validatePinFormat(pin)) {
+        get().showToast('Le code PIN doit comporter 4 chiffres');
+        return false;
+      }
+      set((s) => ({
+        kids: s.kids.map((k) => (k.id === kidId ? { ...k, pin: pin.trim() } : k)),
+      }));
+      persistAndSync(get());
+      get().showToast('Code PIN enfant mis à jour');
+      return true;
+    },
+
+    updateParentPin: (role, pin) => {
+      if (!AuthService.validatePinFormat(pin)) {
+        get().showToast('Le code PIN doit comporter 4 chiffres');
+        return false;
+      }
+      set((s) => ({
+        parents: {
+          ...s.parents,
+          [role]: { ...s.parents[role], pin: pin.trim(), failedPinAttempts: 0, pinLockedOut: false },
+        },
+      }));
+      persistAndSync(get());
+      get().showToast(`PIN ${role === 'maman' ? 'Maman' : 'Papa'} mis à jour`);
+      return true;
+    },
+
+    toggleParentBiometric: (role) => {
+      set((s) => ({
+        parents: {
+          ...s.parents,
+          [role]: { ...s.parents[role], biometricEnabled: !s.parents[role].biometricEnabled },
+        },
+      }));
+      persistAndSync(get());
+    },
+
+    addKidActivity: (title, slot) => {
+      const clean = title.trim();
+      if (!clean) return;
+      const newAct = {
+        id: `act_${Date.now()}`,
+        title: clean,
+        slot: slot.trim() || 'Ajouté par l’enfant',
+        addedByChild: true,
+      };
+      const inboxItem: ChildInboxItem = {
+        id: `inb_${Date.now()}`,
+        type: 'Activité',
+        text: `${clean} (${newAct.slot})`,
+        timestamp: new Date().toTimeString().slice(0, 5),
+        read: false,
+      };
+      set((s) => ({
+        kidActivities: [...s.kidActivities, newAct],
+        inbox: [inboxItem, ...s.inbox],
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.upsertInboxItem(st.settings.familyId, inboxItem);
+      get().triggerNotification('Nouvelle activité enfant', clean);
+    },
+
+    sendKidInboxItem: (item) => {
+      const entry: ChildInboxItem = {
+        ...item,
+        id: `inb_${Date.now()}`,
+        timestamp: new Date().toTimeString().slice(0, 5),
+        read: false,
+      };
+      set((s) => ({
+        inbox: [entry, ...s.inbox],
+        hwLogs: [makeLog('SYNC', `Envoi enfant (${item.type}) : ${item.text}`), ...s.hwLogs].slice(0, 60),
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.upsertInboxItem(st.settings.familyId, entry);
+      get().triggerNotification(`${item.type} de l’enfant`, item.text);
+    },
+
+    markInboxItemRead: (id) => {
+      set((s) => ({
+        inbox: s.inbox.map((m) => (m.id === id ? { ...m, read: true } : m)),
+      }));
+      const st = get();
+      persistAndSync(st);
+      const updated = st.inbox.find((m) => m.id === id);
+      if (updated) void firestoreSync.upsertInboxItem(st.settings.familyId, updated);
+    },
+
+    setTimerSeconds: (seconds, fromHardwareEncoder = false) => {
+      const clamped = Math.max(0, Math.min(3600, Math.round(seconds)));
+      set((s) => ({
+        ble: {
+          ...s.ble,
+          timerSeconds: clamped,
+          timerTargetSeconds: clamped,
+          telemetry: BleManagerService.computeSimulatedTelemetry(clamped, s.ble.timerRunning, false),
+        },
+        hwLogs: [
+          makeLog(
+            'BLE-TIMER',
+            fromHardwareEncoder
+              ? `NOTIFY TIMER_SET_SECONDS (EC11) : ${Math.ceil(clamped / 60)} min (${clamped}s)`
+              : `WRITE TIMER_SET_SECONDS : ${Math.ceil(clamped / 60)} min (${clamped}s)`,
+          ),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+    },
+
+    adjustTimerMinutes: (deltaMinutes) => {
+      const next = Math.max(0, Math.min(3600, get().ble.timerSeconds + deltaMinutes * 60));
+      get().setTimerSeconds(next, true);
+    },
+
+    toggleTimerRunning: () => {
+      const current = get().ble;
+      const nextSeconds = !current.timerRunning && current.timerSeconds <= 0 ? 300 : current.timerSeconds;
+      const nextRunning = !current.timerRunning;
+      set((s) => ({
+        ble: {
+          ...s.ble,
+          timerSeconds: nextSeconds,
+          timerRunning: nextRunning,
+          telemetry: BleManagerService.computeSimulatedTelemetry(nextSeconds, nextRunning, false),
+        },
+        hwLogs: [
+          makeLog(
+            'BLE-TIMER',
+            `WRITE TIMER_CONTROL : ${nextRunning ? 'START (DRV8834 actif)' : 'PAUSE'}`,
+          ),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+    },
+
+    resetTimerZero: () => {
+      set((s) => ({
+        ble: {
+          ...s.ble,
+          timerSeconds: 0,
+          timerTargetSeconds: 0,
+          timerRunning: false,
+          telemetry: BleManagerService.computeSimulatedTelemetry(0, false, true),
+        },
+        hwLogs: [
+          makeLog('BLE-TIMER', 'WRITE TIMER_CONTROL : RESET_ZERO -> Retour optique ITR8102 confirmé'),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+    },
+
+    tickTimerSecond: () => {
+      const s = get();
+      if (!s.ble.timerRunning || s.ble.timerSeconds <= 0) return;
+      const next = s.ble.timerSeconds - 1;
+      if (next === 0) {
+        const finConfig = s.vibConfigs.fin_decompte;
+        set((curr) => ({
+          ble: {
+            ...curr.ble,
+            timerSeconds: 0,
+            timerRunning: false,
+            telemetry: BleManagerService.computeSimulatedTelemetry(0, false, true),
+            lastHapticLabel: finConfig.label,
+            lastHapticEffectId: finConfig.drv2605EffectId,
+          },
+          hwLogs: [
+            makeLog('BLE-TIMER', 'Décompte terminé — Zéro optique ITR8102 atteint'),
+            makeLog('BLE-BRACELET', BleManagerService.formatHapticLog(finConfig, curr.bleUuids)),
+            ...curr.hwLogs,
+          ].slice(0, 60),
+        }));
+        get().triggerNotification('Fin du minuteur CapKid', 'Le temps imparti est écoulé.');
+      } else {
+        set((curr) => ({
+          ble: {
+            ...curr.ble,
+            timerSeconds: next,
+            telemetry: BleManagerService.computeSimulatedTelemetry(next, true, false),
+          },
+        }));
+      }
+    },
+
+    triggerHapticTest: (signatureId = 'rappel_rdv') => {
+      const state = get();
+      const cfg = state.vibConfigs[signatureId];
+      set((s) => ({
+        ble: {
+          ...s.ble,
+          lastHapticLabel: cfg.label,
+          lastHapticEffectId: cfg.drv2605EffectId,
+        },
+        hwLogs: [makeLog('BLE-BRACELET', BleManagerService.formatHapticLog(cfg, state.bleUuids)), ...s.hwLogs].slice(0, 60),
+      }));
+      get().showToast(`Vibration envoyée : ${cfg.label} (DRV2605L #${cfg.drv2605EffectId})`);
+    },
+
+    simulateBraceletAck: () => {
+      const now = new Date().toTimeString().slice(0, 8);
+      set((s) => ({
+        ble: {
+          ...s.ble,
+          timerRunning: false,
+          telemetry: BleManagerService.computeSimulatedTelemetry(s.ble.timerSeconds, false, false),
+          lastHapticLabel: 'Acquitté par bouton KRS0611',
+          lastAckAt: now,
+        },
+        hwLogs: [
+          makeLog('BLE-BRACELET', `NOTIFY BUTTON_ACK (KRS0611) : Acquittement enfant à ${now}`),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      get().triggerNotification('Bracelet acquitté', 'L’enfant a confirmé le rappel via le bouton KRS0611.');
+    },
+
+    attemptWebBluetoothPair: async () => {
+      const res = await BleManagerService.requestRealWebBluetoothTimer(get().bleUuids);
+      set((s) => ({
+        ble: {
+          ...s.ble,
+          mode: res.connected ? 'web_bluetooth' : 'simulator',
+        },
+        hwLogs: [makeLog('BLE-TIMER', res.message), ...s.hwLogs].slice(0, 60),
+      }));
+      get().showToast(res.message);
+    },
+
+    clearHwLogs: () => set({ hwLogs: [] }),
+
+    addHwLog: (source, message) =>
+      set((s) => ({
+        hwLogs: [makeLog(source, message), ...s.hwLogs].slice(0, 60),
+      })),
+
+    resetDemo: () => {
+      StorageService.clear();
+      firestoreSync.unsubscribe();
+      const fresh = createInitialCapKidData();
+      applyThemeToDom(fresh.settings.theme);
+      set({
+        ...fresh,
+        authStep: 'welcome',
+        pendingProfileId: null,
+        activeProfileId: null,
+        parentTab: 'agenda',
+        kidTab: 'routines',
+        cloudSyncStatus: 'offline',
+        ble: {
+          mode: 'simulator',
+          timerConnected: true,
+          braceletConnected: true,
+          watchConnected: true,
+          timerSeconds: 0,
+          timerTargetSeconds: 0,
+          timerRunning: false,
+          telemetry: BleManagerService.computeSimulatedTelemetry(0, false, false),
+          lastHapticLabel: 'Aucune vibration active',
+          lastHapticEffectId: null,
+          lastAckAt: null,
+        },
+        hwLogs: [makeLog('SYNC', 'Données CapKid réinitialisées')],
+      });
+      void OfflineDbService.saveSnapshot(fresh);
+      get().showToast('Application réinitialisée');
+    },
+  };
+});

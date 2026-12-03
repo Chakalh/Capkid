@@ -1,0 +1,163 @@
+import React from 'react';
+import { Check, FileText, Pause, Play, RotateCcw, Vibrate } from 'lucide-react';
+import { GraphicalTimerDial } from '../../components/GraphicalTimerDial';
+import { useCapKidStore } from '../../store/useCapKidStore';
+
+export const ParentDirectTab: React.FC = () => {
+  const ble = useCapKidStore((s) => s.ble);
+  const inbox = useCapKidStore((s) => s.inbox);
+  const setTimerSeconds = useCapKidStore((s) => s.setTimerSeconds);
+  const toggleTimerRunning = useCapKidStore((s) => s.toggleTimerRunning);
+  const resetTimerZero = useCapKidStore((s) => s.resetTimerZero);
+  const triggerHapticTest = useCapKidStore((s) => s.triggerHapticTest);
+  const markInboxItemRead = useCapKidStore((s) => s.markInboxItemRead);
+
+  return (
+    <div className="space-y-3">
+      {/* Interactive Timer Card */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Cadran Minuteur CapKid
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Glissez la poignée orange (0 à 60 min)
+            </p>
+          </div>
+          <span
+            className={`text-xs font-bold ${
+              ble.timerRunning
+                ? 'text-orange-600 dark:text-orange-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {ble.timerRunning ? 'En cours' : 'Prêt'}
+          </span>
+        </div>
+
+        <GraphicalTimerDial
+          seconds={ble.timerSeconds}
+          running={ble.timerRunning}
+          onChangeSeconds={(sec) => setTimerSeconds(sec, false)}
+        />
+
+        {/* Quick Presets */}
+        <div className="grid grid-cols-4 gap-1.5 mb-2.5">
+          {[5, 10, 15, 30].map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setTimerSeconds(m * 60, false)}
+              className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-orange-500 transition-colors tabular-nums"
+            >
+              {m}m
+            </button>
+          ))}
+        </div>
+
+        {/* Real-time Controls */}
+        <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+          <button
+            type="button"
+            onClick={toggleTimerRunning}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 dark:bg-orange-500 dark:hover:bg-orange-600 px-3 text-xs font-bold text-white transition-colors whitespace-nowrap"
+          >
+            {ble.timerRunning ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            <span>{ble.timerRunning ? 'Pause' : 'Démarrer'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => triggerHapticTest('rappel_rdv')}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-teal-600 transition-colors whitespace-nowrap"
+          >
+            <Vibrate className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+            <span>Vibrer</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={resetTimerZero}
+            aria-label="Remise à zéro"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/40 text-xs font-bold text-red-700 dark:text-red-400 hover:bg-red-100 transition-colors"
+          >
+            <RotateCcw className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Child Inbox Feed */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5">
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+            Boîte de réception Enfant
+          </h3>
+          <span className="font-mono text-xs font-bold text-sky-600 dark:text-sky-400 tabular-nums">
+            {inbox.filter((i) => !i.read).length} non lu(s)
+          </span>
+        </div>
+
+        <div className="space-y-2">
+          {inbox.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Aucune note, message ou document reçu pour le moment.
+            </p>
+          ) : (
+            inbox.map((item) => (
+              <div
+                key={item.id}
+                className={`rounded-xl border p-2.5 transition-colors ${
+                  item.read
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                    : 'border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-700 dark:text-sky-400">
+                      <span>{item.type}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                        {item.timestamp}
+                      </span>
+                    </div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5 break-words">
+                      {item.text}
+                    </div>
+                    {item.fileName && (
+                      <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
+                        <FileText className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                        <span className="truncate">{item.fileName}</span>
+                        {item.fileSize && <span className="font-mono">({item.fileSize})</span>}
+                      </div>
+                    )}
+                    {item.filePreviewUrl && (
+                      <img
+                        src={item.filePreviewUrl}
+                        alt={item.fileName || 'Document enfant'}
+                        referrerPolicy="no-referrer"
+                        className="mt-2 max-h-28 rounded-lg border border-slate-200 dark:border-slate-700 object-cover"
+                      />
+                    )}
+                  </div>
+
+                  {!item.read && (
+                    <button
+                      type="button"
+                      onClick={() => markInboxItemRead(item.id)}
+                      aria-label="Marquer comme lu"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shrink-0"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

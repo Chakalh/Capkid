@@ -1,0 +1,112 @@
+import { createInitialCapKidData } from '../data/schoolHolidays';
+import { getDefaultSdkForPlatform } from './WatchNotificationService';
+import type { CapKidPersistedData } from '../types/capkid';
+
+const STORAGE_KEY = 'capkid_secure_state_v1';
+const SECRET_SALT = 'CapKid-nRF52840-LocalStore';
+
+function hasLocalStorage(): boolean {
+  try {
+    return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Lightweight local obfuscation layer simulating SecureStore / Keychain wrapping
+ * for offline-first PINs and family preferences in the web runtime.
+ */
+function encodePayload(json: string): string {
+  const bytes = new TextEncoder().encode(json);
+  const saltBytes = new TextEncoder().encode(SECRET_SALT);
+  const xored = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    xored[i] = bytes[i] ^ saltBytes[i % saltBytes.length];
+  }
+  let bin = '';
+  for (let i = 0; i < xored.length; i++) {
+    bin += String.fromCharCode(xored[i]);
+  }
+  return typeof btoa === 'function' ? btoa(bin) : Buffer.from(xored).toString('base64');
+}
+
+function decodePayload(encoded: string): string {
+  const saltBytes = new TextEncoder().encode(SECRET_SALT);
+  let xored: Uint8Array;
+  if (typeof atob === 'function') {
+    const bin = atob(encoded);
+    xored = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      xored[i] = bin.charCodeAt(i);
+    }
+  } else {
+    xored = new Uint8Array(Buffer.from(encoded, 'base64'));
+  }
+  const bytes = new Uint8Array(xored.length);
+  for (let i = 0; i < xored.length; i++) {
+    bytes[i] = xored[i] ^ saltBytes[i % saltBytes.length];
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export const StorageService = {
+  encodePayload,
+  decodePayload,
+
+  load(): CapKidPersistedData {
+    const defaults = createInitialCapKidData();
+    if (!hasLocalStorage()) {
+      return defaults;
+    }
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return defaults;
+      const parsed = JSON.parse(decodePayload(raw)) as Partial<CapKidPersistedData>;
+      if (!parsed || !parsed.parents || !parsed.routines) {
+        return defaults;
+      }
+      return {
+        ...defaults,
+        ...parsed,
+        parents: {
+          maman: { ...defaults.parents.maman, ...parsed.parents.maman },
+          papa: { ...defaults.parents.papa, ...parsed.parents.papa },
+        },
+        settings: {
+          ...defaults.settings,
+          ...(parsed.settings ?? {}),
+        },
+        bleUuids: {
+          ...defaults.bleUuids,
+          ...(parsed.bleUuids ?? {}),
+        },
+        devices: (parsed.devices ?? defaults.devices).map((d) => ({
+          ...d,
+          sdkConfig: d.sdkConfig ?? getDefaultSdkForPlatform(d.platform),
+        })),
+      };
+    } catch {
+      return defaults;
+    }
+  },
+
+  save(data: CapKidPersistedData): void {
+    if (!hasLocalStorage()) return;
+    try {
+      const encoded = encodePayload(JSON.stringify(data));
+      window.localStorage.setItem(STORAGE_KEY, encoded);
+    } catch {
+      // Ignore quota errors in restricted sandboxes
+    }
+  },
+
+  clear(): void {
+    if (!hasLocalStorage()) return;
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  },
+};
