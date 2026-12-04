@@ -18,6 +18,7 @@ import { HardwareStatusBar } from './components/HardwareStatusBar';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SwipeableTabScaffold, type TabDefinition } from './components/SwipeableTabScaffold';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { BiometricPermissionScreen } from './screens/auth/BiometricPermissionScreen';
 import { OAuthOnboardingScreen } from './screens/auth/OAuthOnboardingScreen';
 import { PinLockScreen } from './screens/auth/PinLockScreen';
 import { ProfileWelcomeScreen } from './screens/auth/ProfileWelcomeScreen';
@@ -267,6 +268,7 @@ export default function App() {
                 {/* Screen Router */}
                 {authStep === 'welcome' && <ProfileWelcomeScreen />}
                 {authStep === 'oauth' && <OAuthOnboardingScreen />}
+                {authStep === 'biometric_setup' && <BiometricPermissionScreen />}
                 {authStep === 'lock' && <PinLockScreen />}
 
                 {authStep === 'active' && (

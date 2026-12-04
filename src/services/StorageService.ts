@@ -70,8 +70,22 @@ export const StorageService = {
         ...defaults,
         ...parsed,
         parents: {
-          maman: { ...defaults.parents.maman, ...parsed.parents.maman },
-          papa: { ...defaults.parents.papa, ...parsed.parents.papa },
+          maman: {
+            ...defaults.parents.maman,
+            ...parsed.parents.maman,
+            firstLoginDone: Boolean(
+              parsed.parents.maman?.firstLoginDone &&
+                (parsed.parents.maman?.firebaseUid || parsed.parents.maman?.oauthEmail),
+            ),
+          },
+          papa: {
+            ...defaults.parents.papa,
+            ...parsed.parents.papa,
+            firstLoginDone: Boolean(
+              parsed.parents.papa?.firstLoginDone &&
+                (parsed.parents.papa?.firebaseUid || parsed.parents.papa?.oauthEmail),
+            ),
+          },
         },
         settings: {
           ...defaults.settings,

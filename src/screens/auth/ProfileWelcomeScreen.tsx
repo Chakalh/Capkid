@@ -8,6 +8,9 @@ export const ProfileWelcomeScreen: React.FC = () => {
   const selectProfile = useCapKidStore((s) => s.selectProfile);
   const simulateFirstTimeOAuthReset = useCapKidStore((s) => s.simulateFirstTimeOAuthReset);
 
+  const anyParentVerified =
+    parents.maman.firstLoginDone || parents.papa.firstLoginDone;
+
   return (
     <div className="flex flex-1 flex-col justify-between overflow-y-auto bg-white dark:bg-slate-900 p-4">
       <div>
@@ -30,7 +33,9 @@ export const ProfileWelcomeScreen: React.FC = () => {
             Qui utilise CapKid ?
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Choisissez un profil Parent ou un compte Enfant
+            {anyParentVerified
+              ? 'Choisissez un profil Parent ou un compte Enfant'
+              : 'Première utilisation : validez un profil Parent avec Google ou Apple'}
           </p>
         </div>
 
@@ -58,13 +63,13 @@ export const ProfileWelcomeScreen: React.FC = () => {
                         {p.firstLoginDone
                           ? p.oauthEmail
                             ? `${p.oauthProvider} · ${p.oauthEmail}`
-                            : `PIN (${p.pin}) · Biométrie active`
-                          : '1ère connexion Google / Apple requise'}
+                            : `PIN (${p.pin}) · ${p.webAuthnCredentialId ? 'Biométrie reliée' : 'PIN'}`
+                          : 'Validation Google / Apple requise'}
                       </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 text-xs font-bold text-orange-600 dark:text-orange-400 shrink-0">
-                    <span>Parent</span>
+                    <span>{p.firstLoginDone ? 'Parent' : 'Valider'}</span>
                     <ChevronRight className="h-4 w-4" />
                   </div>
                 </button>
@@ -83,7 +88,11 @@ export const ProfileWelcomeScreen: React.FC = () => {
                 key={kid.id}
                 type="button"
                 onClick={() => selectProfile(kid.id)}
-                className="flex min-h-[56px] w-full items-center justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 px-3.5 py-2.5 text-left hover:border-sky-500 dark:hover:border-sky-400 transition-colors"
+                className={`flex min-h-[56px] w-full items-center justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 px-3.5 py-2.5 text-left transition-colors ${
+                  anyParentVerified
+                    ? 'hover:border-sky-500 dark:hover:border-sky-400'
+                    : 'opacity-65'
+                }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="text-2xl shrink-0">{kid.avatar}</span>
@@ -92,7 +101,9 @@ export const ProfileWelcomeScreen: React.FC = () => {
                       {kid.name}
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Déverrouillage par code PIN parent
+                      {anyParentVerified
+                        ? 'Déverrouillage par code PIN parent'
+                        : 'Disponible après validation Google / Apple d’un parent'}
                     </div>
                   </div>
                 </div>

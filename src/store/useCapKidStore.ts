@@ -36,7 +36,7 @@ import type {
   WatchSdkConfig,
 } from '../types/capkid';
 
-export type AuthStep = 'welcome' | 'oauth' | 'lock' | 'active';
+export type AuthStep = 'welcome' | 'oauth' | 'biometric_setup' | 'lock' | 'active';
 export type CloudSyncStatus = 'offline' | 'syncing' | 'synced';
 
 interface PushNotificationState {
@@ -76,6 +76,8 @@ interface CapKidStore extends CapKidPersistedData {
   clearOAuthError: () => void;
   unlockWithPin: (pin: string) => { success: boolean; reason?: string; lockedOut?: boolean };
   unlockWithBiometric: (method: 'Face ID' | 'Touch ID / Empreinte') => Promise<{ success: boolean; reason?: string }>;
+  authorizeBiometricAfterOAuth: () => Promise<{ success: boolean; reason?: string }>;
+  skipBiometricSetup: () => void;
   enrollParentBiometric: (role: ParentRole) => Promise<{ success: boolean; reason?: string }>;
   unlinkParentBiometric: (role: ParentRole) => void;
   quickOpenKid: () => void;
@@ -380,8 +382,21 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
 
     selectProfile: (id) => {
       const state = get();
-      if (AuthService.requiresFirstTimeOAuth(id, state.parents)) {
-        set({ pendingProfileId: id, authStep: 'oauth', oauthError: null, oauthLoading: null });
+      if (AuthService.isParentProfile(id)) {
+        if (AuthService.requiresFirstTimeOAuth(id, state.parents)) {
+          set({ pendingProfileId: id, authStep: 'oauth', oauthError: null, oauthLoading: null });
+          return;
+        }
+        set({ pendingProfileId: id, authStep: 'lock', oauthError: null });
+        return;
+      }
+
+      const anyParentVerified =
+        state.parents.maman.firstLoginDone || state.parents.papa.firstLoginDone;
+      if (!anyParentVerified) {
+        get().showToast(
+          'Première utilisation : validez d’abord un profil Parent via Google ou Apple.',
+        );
         return;
       }
       set({ pendingProfileId: id, authStep: 'lock', oauthError: null });
@@ -414,21 +429,22 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
         set((s) => ({
           parents: { ...s.parents, [id]: updatedParent },
           activeProfileId: id,
-          authStep: 'active',
+          pendingProfileId: id,
+          authStep: 'biometric_setup',
           parentTab: 'agenda',
           oauthLoading: null,
           oauthError: null,
           hwLogs: [
             makeLog(
               'AUTH',
-              `Firebase ${result.provider} vérifié pour ${updatedParent.name} (${result.email})`,
+              `Firebase ${result.provider} vérifié pour ${updatedParent.name} (${result.email}) — demande biométrie`,
             ),
             ...s.hwLogs,
           ].slice(0, 60),
         }));
         persistAndSync(get());
         await get().connectCloudSync();
-        get().showToast(`Compte ${result.provider} vérifié (${result.email})`);
+        get().showToast(`Compte ${result.provider} vérifié · Configurez la biométrie`);
       } catch (err) {
         const message =
           err instanceof Error
@@ -628,8 +644,53 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       get().showToast('Biométrie dissociée de cet appareil');
     },
 
+    authorizeBiometricAfterOAuth: async () => {
+      const id = get().pendingProfileId;
+      if (!AuthService.isParentProfile(id)) {
+        return { success: false, reason: 'Profil parent introuvable.' };
+      }
+      const res = await get().enrollParentBiometric(id);
+      if (res.success) {
+        set({
+          activeProfileId: id,
+          authStep: 'active',
+          parentTab: 'agenda',
+        });
+      }
+      return res;
+    },
+
+    skipBiometricSetup: () => {
+      const id = get().pendingProfileId;
+      if (AuthService.isParentProfile(id)) {
+        set((s) => ({
+          parents: {
+            ...s.parents,
+            [id]: { ...s.parents[id], biometricEnabled: false },
+          },
+          activeProfileId: id,
+          authStep: 'active',
+          parentTab: 'agenda',
+        }));
+        persistAndSync(get());
+      } else {
+        set({ authStep: 'active' });
+      }
+      get().showToast('Accès configuré avec votre code PIN');
+    },
+
     quickOpenKid: () => {
-      const firstKid = get().kids[0];
+      const state = get();
+      const anyParentVerified =
+        state.parents.maman.firstLoginDone || state.parents.papa.firstLoginDone;
+      if (!anyParentVerified) {
+        set({ splashVisible: false, authStep: 'welcome' });
+        get().showToast(
+          'Validez d’abord un profil Parent via Google ou Apple.',
+        );
+        return;
+      }
+      const firstKid = state.kids[0];
       if (!firstKid) return;
       set({
         splashVisible: false,
@@ -650,6 +711,9 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
             firstLoginDone: false,
             oauthEmail: undefined,
             firebaseUid: undefined,
+            biometricEnabled: false,
+            webAuthnCredentialId: undefined,
+            biometricDeviceLabel: undefined,
             failedPinAttempts: 0,
             pinLockedOut: false,
           },
@@ -658,6 +722,9 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
             firstLoginDone: false,
             oauthEmail: undefined,
             firebaseUid: undefined,
+            biometricEnabled: false,
+            webAuthnCredentialId: undefined,
+            biometricDeviceLabel: undefined,
             failedPinAttempts: 0,
             pinLockedOut: false,
           },

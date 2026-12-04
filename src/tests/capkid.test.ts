@@ -166,9 +166,17 @@ test('BleManagerService infers watch/hardware platform and DeviceDiscoveryServic
   assert.equal(emptyProbe.status, 'unreachable');
 });
 
-test('AuthService rejects biometric unlock when device WebAuthn credential is not linked', async () => {
+test('AuthService requires OAuth on first install and rejects biometric unlock when device WebAuthn credential is not linked', async () => {
   const data = createInitialCapKidData();
-  const res = await AuthService.verifyBiometric(data.parents.maman, 'Touch ID / Empreinte');
+  assert.equal(data.parents.maman.firstLoginDone, false);
+  assert.equal(data.parents.papa.firstLoginDone, false);
+  assert.equal(data.parents.maman.biometricEnabled, false);
+  assert.equal(AuthService.requiresFirstTimeOAuth('maman', data.parents), true);
+
+  const res = await AuthService.verifyBiometric(
+    { ...data.parents.maman, biometricEnabled: true },
+    'Touch ID / Empreinte',
+  );
   assert.equal(res.success, false);
   assert.ok(res.reason?.includes('non reliée'));
 });
