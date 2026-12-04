@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createInitialCapKidData, DEFAULT_BLE_UUIDS } from '../data/schoolHolidays.ts';
 import { AuthService, MAX_PARENT_PIN_ATTEMPTS } from '../services/AuthService.ts';
 import { BleManagerService } from '../services/BleManagerService.ts';
+import { DeviceDiscoveryService } from '../services/DeviceDiscoveryService.ts';
 import { StorageService } from '../services/StorageService.ts';
 import { WatchNotificationService } from '../services/WatchNotificationService.ts';
 import type { UserProfile } from '../types/capkid.ts';
@@ -150,4 +151,17 @@ test('WatchNotificationService builds privacy-filtered payloads and Garmin/Fitbi
   assert.equal(payload.targetWatches[0], 'Montre de Maman (watchOS)');
   assert.ok(payload.sdkEnvelopes.some((e) => e.sdkName.includes('Garmin Connect IQ')));
   assert.ok(payload.sdkEnvelopes.some((e) => e.sdkName.includes('Fitbit Companion')));
+});
+
+test('BleManagerService infers watch/hardware platform and DeviceDiscoveryService handles Wi-Fi endpoints', async () => {
+  assert.equal(BleManagerService.inferPlatformFromName('Garmin Venu 3'), 'Garmin');
+  assert.equal(BleManagerService.inferPlatformFromName('Fitbit Versa 4'), 'Fitbit / Pixel Watch');
+  assert.equal(BleManagerService.inferPlatformFromName('Galaxy Watch6'), 'Wear OS');
+  assert.equal(BleManagerService.inferPlatformFromName('CapKid-Timer'), 'BLE CapKid');
+
+  const wifiSdk = WatchNotificationService.getDefaultSdkForPlatform('Wi-Fi CapKid');
+  assert.ok(wifiSdk.transport.includes('Wi-Fi'));
+
+  const emptyProbe = await DeviceDiscoveryService.probeWifiTarget('   ');
+  assert.equal(emptyProbe.status, 'unreachable');
 });

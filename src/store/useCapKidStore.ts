@@ -103,7 +103,22 @@ interface CapKidStore extends CapKidPersistedData {
   toggleKidRoutineStep: (period: RoutinePeriod, stepId: string) => void;
   renameVibSignature: (id: HapticSignatureId, newLabel: string) => void;
 
-  addPairedDevice: (name: string, type: string, platform: WatchPlatform) => void;
+  addPairedDevice: (
+    name: string,
+    type: string,
+    platform: WatchPlatform,
+    options?: {
+      transport?: 'BLE' | 'Wi-Fi' | '4G/Cloud';
+      addressOrEndpoint?: string;
+      batteryPct?: number;
+    },
+  ) => void;
+  discoverAndPairBluetoothDevice: (mode: 'capkid' | 'all') => Promise<{
+    connected: boolean;
+    deviceName?: string;
+    message: string;
+  }>;
+  pairWifiDevice: (name: string, endpointUrl: string, platform?: WatchPlatform) => void;
   updateDeviceSdk: (id: string, sdkConfig: WatchSdkConfig) => void;
   toggleDeviceConnection: (id: string) => void;
   removePairedDevice: (id: string) => void;
@@ -822,9 +837,16 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       get().showToast(`Signature renommée : ${clean}`);
     },
 
-    addPairedDevice: (name, type, platform) => {
+    addPairedDevice: (name, type, platform, options) => {
       const cleanName = name.trim() || type;
       const sdkConfig = getDefaultSdkForPlatform(platform);
+      const transport =
+        options?.transport ??
+        (platform === 'Wi-Fi CapKid'
+          ? 'Wi-Fi'
+          : platform === 'Montre Enfant 4G/GPS'
+            ? '4G/Cloud'
+            : 'BLE');
       set((s) => {
         const nextDevices = [
           ...s.devices,
@@ -834,24 +856,123 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
             type,
             platform,
             connected: true,
-            batteryPct: 100,
-            sdkConfig,
+            batteryPct: options?.batteryPct ?? 100,
+            transport,
+            addressOrEndpoint: options?.addressOrEndpoint,
+            sdkConfig: options?.addressOrEndpoint
+              ? { ...sdkConfig, appId: options.addressOrEndpoint }
+              : sdkConfig,
           },
         ];
         return {
           devices: nextDevices,
           ble: {
             ...s.ble,
-            watchConnected: nextDevices.some((d) => d.connected && d.platform !== 'BLE CapKid'),
+            watchConnected: nextDevices.some(
+              (d) => d.connected && d.platform !== 'BLE CapKid' && d.platform !== 'Wi-Fi CapKid',
+            ),
           },
           hwLogs: [
-            makeLog('WATCH', `Nouvel appareil associé : ${cleanName} (${sdkConfig.sdkName})`),
+            makeLog(
+              transport === 'Wi-Fi' ? 'WIFI' : 'WATCH',
+              `Nouvel appareil associé (${transport}) : ${cleanName} (${options?.addressOrEndpoint || sdkConfig.sdkName})`,
+            ),
             ...s.hwLogs,
           ].slice(0, 60),
         };
       });
       persistAndSync(get());
-      get().showToast(`${cleanName} associé (${sdkConfig.sdkName})`);
+      get().showToast(`${cleanName} associé (${transport})`);
+    },
+
+    discoverAndPairBluetoothDevice: async (mode) => {
+      const res = await BleManagerService.scanNearbyBluetoothDevice({
+        mode,
+        uuids: get().bleUuids,
+      });
+
+      if (res.connected && res.deviceName) {
+        const detectedPlatform = res.platform ?? 'BLE CapKid';
+        const existingIdx = get().devices.findIndex(
+          (d) =>
+            (res.deviceId && d.addressOrEndpoint === res.deviceId) ||
+            d.name.toLowerCase() === res.deviceName!.toLowerCase(),
+        );
+
+        set((s) => {
+          let nextDevices = s.devices;
+          if (existingIdx >= 0) {
+            nextDevices = s.devices.map((d, idx) =>
+              idx === existingIdx
+                ? {
+                    ...d,
+                    connected: true,
+                    transport: 'BLE',
+                    addressOrEndpoint: res.deviceId || d.addressOrEndpoint,
+                    batteryPct: res.batteryPct ?? d.batteryPct,
+                  }
+                : d,
+            );
+          } else {
+            const sdkConfig = getDefaultSdkForPlatform(detectedPlatform);
+            nextDevices = [
+              ...s.devices,
+              {
+                id: `ble_${Date.now()}`,
+                name: res.deviceName!,
+                type:
+                  detectedPlatform === 'BLE CapKid'
+                    ? 'Périphérique BLE détecté'
+                    : `Montre ${detectedPlatform}`,
+                platform: detectedPlatform,
+                connected: true,
+                batteryPct: res.batteryPct ?? 100,
+                transport: 'BLE',
+                addressOrEndpoint: res.deviceId,
+                sdkConfig,
+              },
+            ];
+          }
+
+          return {
+            devices: nextDevices,
+            ble: {
+              ...s.ble,
+              mode: 'web_bluetooth',
+              timerConnected:
+                detectedPlatform === 'BLE CapKid' ? true : s.ble.timerConnected,
+              watchConnected: nextDevices.some(
+                (d) =>
+                  d.connected &&
+                  d.platform !== 'BLE CapKid' &&
+                  d.platform !== 'Wi-Fi CapKid',
+              ),
+            },
+            hwLogs: [makeLog('BLE-TIMER', res.message), ...s.hwLogs].slice(0, 60),
+          };
+        });
+        persistAndSync(get());
+      } else {
+        set((s) => ({
+          hwLogs: [makeLog('BLE-TIMER', res.message), ...s.hwLogs].slice(0, 60),
+        }));
+      }
+
+      get().showToast(res.message);
+      return {
+        connected: res.connected,
+        deviceName: res.deviceName,
+        message: res.message,
+      };
+    },
+
+    pairWifiDevice: (name, endpointUrl, platform = 'Wi-Fi CapKid') => {
+      const cleanUrl = endpointUrl.trim();
+      const cleanName = name.trim() || `Appareil Wi-Fi (${cleanUrl})`;
+      get().addPairedDevice(cleanName, 'Appareil réseau local Wi-Fi', platform, {
+        transport: 'Wi-Fi',
+        addressOrEndpoint: cleanUrl,
+      });
     },
 
     updateDeviceSdk: (id, sdkConfig) => {

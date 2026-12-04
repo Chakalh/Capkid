@@ -86,38 +86,196 @@ class CapKidBleUuids {
 `;
   },
 
-  async requestRealWebBluetoothTimer(
-    uuids: BleUuidConfig = DEFAULT_BLE_UUIDS,
-  ): Promise<{ connected: boolean; deviceName?: string; message: string }> {
+  async checkBluetoothAvailability(): Promise<{
+    supported: boolean;
+    available: boolean;
+    reason?: string;
+  }> {
     if (!this.isWebBluetoothAvailable()) {
       return {
-        connected: false,
-        message: 'Web Bluetooth indisponible dans ce navigateur — simulateur nRF52840 actif.',
+        supported: false,
+        available: false,
+        reason:
+          'Web Bluetooth n’est pas disponible sur ce navigateur (utilisez Google Chrome sur Android ou Desktop).',
       };
     }
     try {
       const nav = navigator as Navigator & {
-        bluetooth: {
-          requestDevice: (opts: { filters: Array<{ namePrefix: string }>; optionalServices: string[] }) => Promise<{ name?: string }>;
-        };
+        bluetooth?: { getAvailability?: () => Promise<boolean> };
       };
-      const device = await nav.bluetooth.requestDevice({
-        filters: [{ namePrefix: 'CapKid' }],
-        optionalServices: [uuids.timerService, uuids.braceletService],
-      });
+      const available = nav.bluetooth?.getAvailability
+        ? await nav.bluetooth.getAvailability()
+        : true;
       return {
-        connected: true,
-        deviceName: device.name || 'CapKid-Timer',
-        message: `Connecté en BLE réel à ${device.name || 'CapKid-Timer'} (${uuids.timerService.slice(0, 8)})`,
+        supported: true,
+        available,
+        reason: available
+          ? undefined
+          : 'Adaptateur Bluetooth désactivé ou permission refusée sur cet appareil.',
       };
-    } catch (err) {
+    } catch {
+      return { supported: true, available: true };
+    }
+  },
+
+  inferPlatformFromName(name: string): 'watchOS' | 'Wear OS' | 'Garmin' | 'Fitbit / Pixel Watch' | 'BLE CapKid' {
+    const lower = name.toLowerCase();
+    if (lower.includes('garmin') || lower.includes('forerunner') || lower.includes('fenix') || lower.includes('venu')) {
+      return 'Garmin';
+    }
+    if (lower.includes('fitbit') || lower.includes('pixel watch') || lower.includes('versa') || lower.includes('charge')) {
+      return 'Fitbit / Pixel Watch';
+    }
+    if (lower.includes('galaxy') || lower.includes('wear') || lower.includes('ticwatch') || lower.includes('fossil')) {
+      return 'Wear OS';
+    }
+    if (lower.includes('apple') || lower.includes('watch')) {
+      return 'watchOS';
+    }
+    return 'BLE CapKid';
+  },
+
+  async scanNearbyBluetoothDevice(
+    options: {
+      mode: 'capkid' | 'all';
+      uuids?: BleUuidConfig;
+    } = { mode: 'all' },
+  ): Promise<{
+    connected: boolean;
+    cancelled?: boolean;
+    deviceId?: string;
+    deviceName?: string;
+    batteryPct?: number;
+    gattConnected?: boolean;
+    platform?: 'watchOS' | 'Wear OS' | 'Garmin' | 'Fitbit / Pixel Watch' | 'BLE CapKid';
+    message: string;
+  }> {
+    const uuids = options.uuids ?? DEFAULT_BLE_UUIDS;
+    if (!this.isWebBluetoothAvailable()) {
       return {
         connected: false,
         message:
-          err instanceof Error && err.name === 'NotFoundError'
-            ? 'Aucun périphérique physique sélectionné — maintien du mode Simulateur BLE.'
-            : 'Appairage BLE annulé — maintien du mode Simulateur BLE.',
+          'Web Bluetooth indisponible dans ce navigateur (ouvrable sur Google Chrome Android/Desktop).',
       };
     }
+
+    try {
+      const nav = navigator as Navigator & {
+        bluetooth: {
+          requestDevice: (opts: {
+            filters?: Array<{ namePrefix: string }>;
+            acceptAllDevices?: boolean;
+            optionalServices?: string[];
+          }) => Promise<{
+            id?: string;
+            name?: string;
+            gatt?: {
+              connected?: boolean;
+              connect: () => Promise<{
+                getPrimaryService: (service: string) => Promise<{
+                  getCharacteristic: (char: string) => Promise<{
+                    readValue: () => Promise<DataView>;
+                  }>;
+                }>;
+              }>;
+            };
+          }>;
+        };
+      };
+
+      const optionalServices = [
+        uuids.timerService,
+        uuids.braceletService,
+        'battery_service',
+        'device_information',
+        'heart_rate',
+        'generic_access',
+      ];
+
+      const requestOpts =
+        options.mode === 'capkid'
+          ? {
+              filters: [{ namePrefix: 'CapKid' }, { namePrefix: 'XIAO' }],
+              optionalServices,
+            }
+          : {
+              acceptAllDevices: true,
+              optionalServices,
+            };
+
+      const device = await nav.bluetooth.requestDevice(requestOpts);
+      const deviceName = device.name?.trim() || 'Appareil Bluetooth BLE';
+      const platform = this.inferPlatformFromName(deviceName);
+
+      let gattConnected = false;
+      let batteryPct: number | undefined;
+
+      if (device.gatt) {
+        try {
+          const server = await device.gatt.connect();
+          gattConnected = true;
+          try {
+            const batteryService = await server.getPrimaryService('battery_service');
+            const batteryChar = await batteryService.getCharacteristic('battery_level');
+            const value = await batteryChar.readValue();
+            batteryPct = value.getUint8(0);
+          } catch {
+            // Device does not expose standard Battery Service (0x180F)
+          }
+        } catch {
+          // Some watches/bracelets expose advertisement ID without open GATT profile
+        }
+      }
+
+      return {
+        connected: true,
+        deviceId: device.id,
+        deviceName,
+        batteryPct,
+        gattConnected,
+        platform,
+        message: gattConnected
+          ? `Appareil BLE connecté : ${deviceName}${batteryPct !== undefined ? ` (${batteryPct}%)` : ''}`
+          : `Appareil BLE détecté et associé : ${deviceName}`,
+      };
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotFoundError') {
+        return {
+          connected: false,
+          cancelled: true,
+          message: 'Recherche Bluetooth annulée ou aucun appareil sélectionné.',
+        };
+      }
+      if (name === 'SecurityError') {
+        return {
+          connected: false,
+          message:
+            'Accès Bluetooth bloqué par les permissions du navigateur ou l’iframe (ouvrez CapKid dans Chrome).',
+        };
+      }
+      return {
+        connected: false,
+        message:
+          err instanceof Error
+            ? `Erreur scan Bluetooth : ${err.message}`
+            : 'Échec de la recherche Bluetooth BLE.',
+      };
+    }
+  },
+
+  async requestRealWebBluetoothTimer(
+    uuids: BleUuidConfig = DEFAULT_BLE_UUIDS,
+  ): Promise<{ connected: boolean; deviceName?: string; message: string }> {
+    const res = await this.scanNearbyBluetoothDevice({ mode: 'capkid', uuids });
+    return {
+      connected: res.connected,
+      deviceName: res.deviceName,
+      message: res.connected
+        ? res.message
+        : res.cancelled
+          ? 'Aucun périphérique physique sélectionné — maintien du mode Simulateur BLE.'
+          : res.message,
+    };
   },
 };

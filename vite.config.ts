@@ -13,7 +13,7 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         manifest: {
-          id: '/',
+          id: '/?source=pwa',
           name: 'CapKid — Autonomie & Routines',
           short_name: 'CapKid',
           description:
@@ -24,6 +24,7 @@ export default defineConfig(() => {
           orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
+          dir: 'ltr',
           lang: 'fr',
           categories: ['education', 'lifestyle', 'utilities'],
           icons: [

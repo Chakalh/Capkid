@@ -12,7 +12,7 @@ export const HardwareDigitalTwin: React.FC = () => {
   const resetTimerZero = useCapKidStore((s) => s.resetTimerZero);
   const triggerHapticTest = useCapKidStore((s) => s.triggerHapticTest);
   const simulateBraceletAck = useCapKidStore((s) => s.simulateBraceletAck);
-  const attemptWebBluetoothPair = useCapKidStore((s) => s.attemptWebBluetoothPair);
+  const discoverAndPairBluetoothDevice = useCapKidStore((s) => s.discoverAndPairBluetoothDevice);
   const clearHwLogs = useCapKidStore((s) => s.clearHwLogs);
 
   const mm = String(Math.floor(ble.timerSeconds / 60)).padStart(2, '0');
@@ -36,11 +36,11 @@ export const HardwareDigitalTwin: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => void attemptWebBluetoothPair()}
+              onClick={() => void discoverAndPairBluetoothDevice('all')}
               className="flex min-h-[36px] items-center gap-1.5 rounded-lg border border-teal-600/30 dark:border-teal-400/30 bg-teal-50 dark:bg-teal-950/40 px-2.5 text-[11px] font-semibold text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors whitespace-nowrap shrink-0"
             >
               <Bluetooth className="h-3.5 w-3.5" />
-              <span>{ble.mode === 'web_bluetooth' ? 'BLE Réel' : 'Appairer BLE'}</span>
+              <span>{ble.mode === 'web_bluetooth' ? 'BLE Réel' : 'Rechercher BLE'}</span>
             </button>
           </div>
 

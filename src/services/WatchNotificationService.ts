@@ -39,6 +39,12 @@ export function getDefaultSdkForPlatform(platform: WatchPlatform): WatchSdkConfi
         appId: 'capkid-4g-watch-v1',
         transport: 'MQTT QoS1 capkid/watch/alert',
       };
+    case 'Wi-Fi CapKid':
+      return {
+        sdkName: 'Wi-Fi Local HTTP/mDNS',
+        appId: 'capkid-timer.local',
+        transport: 'Wi-Fi LAN (HTTP/WebSocket)',
+      };
     default:
       return {
         sdkName: 'GATT BLE nRF52840',

@@ -19,7 +19,8 @@ export type WatchPlatform =
   | 'Garmin'
   | 'Fitbit / Pixel Watch'
   | 'Montre Enfant 4G/GPS'
-  | 'BLE CapKid';
+  | 'BLE CapKid'
+  | 'Wi-Fi CapKid';
 
 export type ParentTabId = 'agenda' | 'routines' | 'direct' | 'settings';
 export type KidTabId = 'routines' | 'school' | 'note' | 'docs';
@@ -114,6 +115,8 @@ export interface PairedDevice {
   platform: WatchPlatform;
   connected: boolean;
   batteryPct: number;
+  transport?: 'BLE' | 'Wi-Fi' | '4G/Cloud';
+  addressOrEndpoint?: string;
   sdkConfig?: WatchSdkConfig;
 }
 
@@ -160,7 +163,7 @@ export interface KidActivity {
 export interface HardwareLogEntry {
   id: string;
   timestamp: string;
-  source: 'BLE-TIMER' | 'BLE-BRACELET' | 'WATCH' | 'SYNC' | 'AUTH' | 'PUSH';
+  source: 'BLE-TIMER' | 'BLE-BRACELET' | 'WATCH' | 'WIFI' | 'SYNC' | 'AUTH' | 'PUSH';
   message: string;
 }
 
