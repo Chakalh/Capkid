@@ -1,4 +1,5 @@
 import type { ChildAccount, OAuthProvider, ParentRole, ProfileId, UserProfile } from '../types/capkid';
+import { WebAuthnBiometricService } from './WebAuthnBiometricService.ts';
 
 export const MAX_PARENT_PIN_ATTEMPTS = 5;
 
@@ -125,6 +126,28 @@ export const AuthService = {
     };
   },
 
+  async enrollDeviceBiometric(
+    profile: UserProfile,
+  ): Promise<{ success: boolean; updatedProfile?: UserProfile; reason?: string }> {
+    const res = await WebAuthnBiometricService.registerDeviceBiometric(profile.id, profile.name);
+    if (!res.success || !res.credentialId) {
+      return {
+        success: false,
+        reason: res.reason || 'Impossible d’associer la biométrie de cet appareil.',
+      };
+    }
+    return {
+      success: true,
+      updatedProfile: {
+        ...profile,
+        biometricEnabled: true,
+        webAuthnCredentialId: res.credentialId,
+        biometricDeviceLabel: res.deviceLabel,
+      },
+      reason: `Biométrie reliée (${res.deviceLabel})`,
+    };
+  },
+
   async verifyBiometric(
     profile: UserProfile,
     method: 'Face ID' | 'Touch ID / Empreinte',
@@ -139,9 +162,21 @@ export const AuthService = {
     if (!profile.biometricEnabled) {
       return { success: false, reason: 'Biométrie désactivée pour ce profil.' };
     }
+    if (!profile.webAuthnCredentialId) {
+      return {
+        success: false,
+        reason:
+          'Empreinte / reconnaissance faciale non reliée à cet appareil. Connectez-vous par PIN puis associez cet appareil dans Paramètres → Général.',
+      };
+    }
+
+    const authResult = await WebAuthnBiometricService.authenticateWithDeviceBiometric(
+      profile.webAuthnCredentialId,
+      method,
+    );
     return {
-      success: true,
-      reason: `Déverrouillé via ${method}`,
+      success: authResult.success,
+      reason: authResult.reason,
     };
   },
 };

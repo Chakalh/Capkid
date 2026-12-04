@@ -165,3 +165,10 @@ test('BleManagerService infers watch/hardware platform and DeviceDiscoveryServic
   const emptyProbe = await DeviceDiscoveryService.probeWifiTarget('   ');
   assert.equal(emptyProbe.status, 'unreachable');
 });
+
+test('AuthService rejects biometric unlock when device WebAuthn credential is not linked', async () => {
+  const data = createInitialCapKidData();
+  const res = await AuthService.verifyBiometric(data.parents.maman, 'Touch ID / Empreinte');
+  assert.equal(res.success, false);
+  assert.ok(res.reason?.includes('non reliée'));
+});

@@ -1,23 +1,26 @@
 import React, { useState } from 'react';
-import { Fingerprint, ScanFace } from 'lucide-react';
+import { Fingerprint, Loader2, ScanFace } from 'lucide-react';
 
 interface PinKeypadProps {
   isParent: boolean;
   biometricEnabled?: boolean;
+  biometricLinked?: boolean;
   onSubmitPin: (pin: string) => { success: boolean; reason?: string };
-  onBiometric?: (method: 'Face ID' | 'Touch ID / Empreinte') => void;
+  onBiometric?: (method: 'Face ID' | 'Touch ID / Empreinte') => Promise<{ success: boolean; reason?: string }> | void;
   onQuickDemoUnlock: () => void;
 }
 
 export const PinKeypad: React.FC<PinKeypadProps> = ({
   isParent,
   biometricEnabled = true,
+  biometricLinked = false,
   onSubmitPin,
   onBiometric,
   onQuickDemoUnlock,
 }) => {
   const [buffer, setBuffer] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [bioLoading, setBioLoading] = useState<'Face ID' | 'Touch ID / Empreinte' | null>(null);
 
   const handleDigit = (digit: string) => {
     if (buffer.length >= 4) return;
@@ -35,6 +38,20 @@ export const PinKeypad: React.FC<PinKeypadProps> = ({
     }
   };
 
+  const handleBiometricClick = async (method: 'Face ID' | 'Touch ID / Empreinte') => {
+    if (!onBiometric || bioLoading) return;
+    setErrorMsg(null);
+    setBioLoading(method);
+    try {
+      const res = await onBiometric(method);
+      if (res && !res.success && res.reason) {
+        setErrorMsg(res.reason);
+      }
+    } finally {
+      setBioLoading(null);
+    }
+  };
+
   const accentFilled = isParent
     ? 'bg-orange-600 border-orange-600 dark:bg-orange-500 dark:border-orange-500'
     : 'bg-sky-600 border-sky-600 dark:bg-sky-400 dark:border-sky-400';
@@ -42,23 +59,40 @@ export const PinKeypad: React.FC<PinKeypadProps> = ({
   return (
     <div className="flex flex-col items-center gap-3">
       {isParent && biometricEnabled && onBiometric && (
-        <div className="grid w-full grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => onBiometric('Face ID')}
-            className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-400 transition-colors whitespace-nowrap shrink-0"
-          >
-            <ScanFace className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-            <span>Face ID</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onBiometric('Touch ID / Empreinte')}
-            className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-400 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Fingerprint className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-            <span>Empreinte</span>
-          </button>
+        <div className="w-full space-y-1.5">
+          <div className="grid w-full grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={bioLoading !== null}
+              onClick={() => void handleBiometricClick('Face ID')}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-400 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              {bioLoading === 'Face ID' ? (
+                <Loader2 className="h-4 w-4 animate-spin text-teal-700 dark:text-teal-400" />
+              ) : (
+                <ScanFace className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              )}
+              <span>Visage / Face ID</span>
+            </button>
+            <button
+              type="button"
+              disabled={bioLoading !== null}
+              onClick={() => void handleBiometricClick('Touch ID / Empreinte')}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-400 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              {bioLoading === 'Touch ID / Empreinte' ? (
+                <Loader2 className="h-4 w-4 animate-spin text-teal-700 dark:text-teal-400" />
+              ) : (
+                <Fingerprint className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              )}
+              <span>Empreinte</span>
+            </button>
+          </div>
+          <p className="text-center text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+            {biometricLinked
+              ? 'Capteur biométrique relié à cet appareil (WebAuthn)'
+              : 'Non relié à cet appareil — déverrouillez par PIN puis reliez dans Paramètres'}
+          </p>
         </div>
       )}
 

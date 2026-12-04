@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Cloud,
   Copy,
+  Fingerprint,
   Loader2,
   Moon,
   Plus,
@@ -23,6 +24,10 @@ import {
   type NetworkConnectionStatus,
   type WifiProbeResult,
 } from '../../services/DeviceDiscoveryService';
+import {
+  WebAuthnBiometricService,
+  type BiometricCapability,
+} from '../../services/WebAuthnBiometricService';
 import { useCapKidStore } from '../../store/useCapKidStore';
 import type {
   BleUuidConfig,
@@ -64,6 +69,8 @@ export const ParentSettingsTab: React.FC = () => {
   const updateKidPin = useCapKidStore((s) => s.updateKidPin);
   const updateParentPin = useCapKidStore((s) => s.updateParentPin);
   const toggleParentBiometric = useCapKidStore((s) => s.toggleParentBiometric);
+  const enrollParentBiometric = useCapKidStore((s) => s.enrollParentBiometric);
+  const unlinkParentBiometric = useCapKidStore((s) => s.unlinkParentBiometric);
   const setWatchPrivacy = useCapKidStore((s) => s.setWatchPrivacy);
   const setSchoolZone = useCapKidStore((s) => s.setSchoolZone);
   const setFamilyMode = useCapKidStore((s) => s.setFamilyMode);
@@ -101,11 +108,16 @@ export const ParentSettingsTab: React.FC = () => {
 
   const [editingPinId, setEditingPinId] = useState<string | null>(null);
   const [pinDraft, setPinDraft] = useState('');
+  const [bioCapability, setBioCapability] = useState<BiometricCapability | null>(null);
+  const [bioEnrollingRole, setBioEnrollingRole] = useState<'maman' | 'papa' | null>(null);
 
   useEffect(() => {
     let active = true;
     void BleManagerService.checkBluetoothAvailability().then((info) => {
       if (active) setBleSupport(info);
+    });
+    void WebAuthnBiometricService.checkCapability().then((cap) => {
+      if (active) setBioCapability(cap);
     });
     const refreshNet = () => {
       if (active) setWifiStatus(DeviceDiscoveryService.getNetworkConnectionStatus());
@@ -575,13 +587,37 @@ export const ParentSettingsTab: React.FC = () => {
             </button>
           </div>
 
-          <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 space-y-1.5">
-            <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Comptes parents (PIN, Biométrie &amp; Blocage 5 essais)
+          <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Comptes parents (PIN, Biométrie appareil &amp; Blocage 5 essais)
+              </div>
+              {bioCapability && (
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                    bioCapability.platformAuthenticatorAvailable && !bioCapability.inIframe
+                      ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  {bioCapability.platformAuthenticatorAvailable && !bioCapability.inIframe
+                    ? 'Capteur détecté'
+                    : bioCapability.inIframe
+                      ? 'Ouvrir hors aperçu'
+                      : 'Capteur indisponible'}
+                </span>
+              )}
             </div>
+            {bioCapability?.reason && (
+              <p className="text-[10.5px] text-amber-700 dark:text-amber-300">
+                {bioCapability.reason}
+              </p>
+            )}
             {(['maman', 'papa'] as const).map((role) => {
               const p = parents[role];
               const isEditing = editingPinId === role;
+              const isLinked = Boolean(p.webAuthnCredentialId);
+              const isEnrolling = bioEnrollingRole === role;
               return (
                 <div
                   key={role}
@@ -594,11 +630,11 @@ export const ParentSettingsTab: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => toggleParentBiometric(role)}
+                        onClick={() => void toggleParentBiometric(role)}
                         className={`rounded-lg px-2 py-1 text-[10.5px] font-bold ${
-                          p.biometricEnabled
+                          p.biometricEnabled && isLinked
                             ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400'
-                            : 'bg-slate-200 dark:bg-slate-700 text-slate-500'
+                            : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                         }`}
                       >
                         {p.biometricEnabled ? 'Bio ON' : 'Bio OFF'}
@@ -613,6 +649,40 @@ export const ParentSettingsTab: React.FC = () => {
                       >
                         PIN
                       </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 dark:border-slate-700/80 pt-2">
+                    <span className="text-[10.5px] text-slate-600 dark:text-slate-300">
+                      {isLinked
+                        ? `✓ Relié : ${p.biometricDeviceLabel || 'Cet appareil'}`
+                        : 'Empreinte / visage non relié à cet appareil'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isEnrolling}
+                        onClick={() => {
+                          setBioEnrollingRole(role);
+                          void enrollParentBiometric(role).finally(() => setBioEnrollingRole(null));
+                        }}
+                        className="flex min-h-[30px] items-center gap-1 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 px-2.5 text-[10.5px] font-bold text-white"
+                      >
+                        {isEnrolling ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Fingerprint className="h-3 w-3" />
+                        )}
+                        <span>{isLinked ? 'Réassocier' : 'Relier cet appareil'}</span>
+                      </button>
+                      {isLinked && (
+                        <button
+                          type="button"
+                          onClick={() => unlinkParentBiometric(role)}
+                          className="min-h-[30px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300"
+                        >
+                          Dissocier
+                        </button>
+                      )}
                     </div>
                   </div>
                   {isEditing && (

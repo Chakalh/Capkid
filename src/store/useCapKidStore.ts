@@ -75,7 +75,9 @@ interface CapKidStore extends CapKidPersistedData {
   unlockLockedOutParentWithOAuth: (provider: OAuthProvider) => Promise<void>;
   clearOAuthError: () => void;
   unlockWithPin: (pin: string) => { success: boolean; reason?: string; lockedOut?: boolean };
-  unlockWithBiometric: (method: 'Face ID' | 'Touch ID / Empreinte') => Promise<void>;
+  unlockWithBiometric: (method: 'Face ID' | 'Touch ID / Empreinte') => Promise<{ success: boolean; reason?: string }>;
+  enrollParentBiometric: (role: ParentRole) => Promise<{ success: boolean; reason?: string }>;
+  unlinkParentBiometric: (role: ParentRole) => void;
   quickOpenKid: () => void;
   simulateFirstTimeOAuthReset: () => void;
 
@@ -127,7 +129,7 @@ interface CapKidStore extends CapKidPersistedData {
   createKidAccount: (name: string, pin: string, avatar: string) => boolean;
   updateKidPin: (kidId: string, pin: string) => boolean;
   updateParentPin: (role: ParentRole, pin: string) => boolean;
-  toggleParentBiometric: (role: ParentRole) => void;
+  toggleParentBiometric: (role: ParentRole) => Promise<void>;
 
   addKidActivity: (title: string, slot: string) => void;
   sendKidInboxItem: (item: Omit<ChildInboxItem, 'id' | 'timestamp' | 'read'>) => void;
@@ -552,11 +554,17 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     unlockWithBiometric: async (method) => {
       const state = get();
       const id = state.pendingProfileId;
-      if (!AuthService.isParentProfile(id)) return;
+      if (!AuthService.isParentProfile(id)) {
+        return { success: false, reason: 'Profil parent requis.' };
+      }
       const res = await AuthService.verifyBiometric(state.parents[id], method);
       if (!res.success) {
-        get().showToast(res.reason || 'Biométrie indisponible');
-        return;
+        const reason = res.reason || 'Biométrie indisponible ou annulée';
+        set((s) => ({
+          hwLogs: [makeLog('AUTH', `Échec ${method} (${state.parents[id].name}) : ${reason}`), ...s.hwLogs].slice(0, 60),
+        }));
+        get().showToast(reason);
+        return { success: false, reason };
       }
       const resetParent = AuthService.resetPinLockout(state.parents[id]);
       set((s) => ({
@@ -565,12 +573,59 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
         authStep: 'active',
         parentTab: 'agenda',
         hwLogs: [
-          makeLog('AUTH', `${resetParent.name} déverrouillé(e) par ${method}`),
+          makeLog('AUTH', `${resetParent.name} déverrouillé(e) par capteur appareil (${method})`),
           ...s.hwLogs,
         ].slice(0, 60),
       }));
       persistAndSync(get());
       get().showToast(`Déverrouillé par ${method}`);
+      return { success: true };
+    },
+
+    enrollParentBiometric: async (role) => {
+      const current = get().parents[role];
+      const res = await AuthService.enrollDeviceBiometric(current);
+      if (!res.success || !res.updatedProfile) {
+        const reason = res.reason || 'Association biométrique annulée.';
+        set((s) => ({
+          hwLogs: [makeLog('AUTH', `Échec association biométrie ${current.name} : ${reason}`), ...s.hwLogs].slice(0, 60),
+        }));
+        get().showToast(reason);
+        return { success: false, reason };
+      }
+      set((s) => ({
+        parents: {
+          ...s.parents,
+          [role]: res.updatedProfile!,
+        },
+        hwLogs: [
+          makeLog('AUTH', `${current.name} : capteur biométrique relié (${res.updatedProfile!.biometricDeviceLabel})`),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      persistAndSync(get());
+      get().showToast(res.reason || 'Empreinte / Visage relié à cet appareil');
+      return { success: true, reason: res.reason };
+    },
+
+    unlinkParentBiometric: (role) => {
+      set((s) => ({
+        parents: {
+          ...s.parents,
+          [role]: {
+            ...s.parents[role],
+            biometricEnabled: false,
+            webAuthnCredentialId: undefined,
+            biometricDeviceLabel: undefined,
+          },
+        },
+        hwLogs: [
+          makeLog('AUTH', `Biométrie dissociée pour ${s.parents[role].name}`),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      persistAndSync(get());
+      get().showToast('Biométrie dissociée de cet appareil');
     },
 
     quickOpenKid: () => {
@@ -1082,14 +1137,31 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       return true;
     },
 
-    toggleParentBiometric: (role) => {
+    toggleParentBiometric: async (role) => {
+      const current = get().parents[role];
+      if (!current.biometricEnabled) {
+        if (!current.webAuthnCredentialId) {
+          await get().enrollParentBiometric(role);
+          return;
+        }
+        set((s) => ({
+          parents: {
+            ...s.parents,
+            [role]: { ...s.parents[role], biometricEnabled: true },
+          },
+        }));
+        persistAndSync(get());
+        get().showToast(`Biométrie activée pour ${current.name}`);
+        return;
+      }
       set((s) => ({
         parents: {
           ...s.parents,
-          [role]: { ...s.parents[role], biometricEnabled: !s.parents[role].biometricEnabled },
+          [role]: { ...s.parents[role], biometricEnabled: false },
         },
       }));
       persistAndSync(get());
+      get().showToast(`Biométrie désactivée pour ${current.name}`);
     },
 
     addKidActivity: (title, slot) => {

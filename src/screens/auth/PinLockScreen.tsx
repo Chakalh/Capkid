@@ -149,8 +149,9 @@ export const PinLockScreen: React.FC = () => {
           <PinKeypad
             isParent={isParent}
             biometricEnabled={parent?.biometricEnabled}
+            biometricLinked={Boolean(parent?.webAuthnCredentialId)}
             onSubmitPin={unlockWithPin}
-            onBiometric={(method) => void unlockWithBiometric(method)}
+            onBiometric={(method) => unlockWithBiometric(method)}
             onQuickDemoUnlock={handleQuickDemo}
           />
         )}

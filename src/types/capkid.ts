@@ -37,6 +37,8 @@ export interface UserProfile {
   firebaseUid?: string;
   pin: string;
   biometricEnabled: boolean;
+  webAuthnCredentialId?: string;
+  biometricDeviceLabel?: string;
   failedPinAttempts: number;
   pinLockedOut: boolean;
 }
