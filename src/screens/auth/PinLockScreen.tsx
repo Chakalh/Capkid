@@ -37,11 +37,6 @@ export const PinLockScreen: React.FC = () => {
       ? 'Code PIN à 4 chiffres ou biométrie'
       : 'Entrez le code PIN verrouillé par vos parents';
 
-  const handleQuickDemo = () => {
-    const expected = isParent ? parent?.pin ?? '1234' : kid?.pin ?? '0000';
-    unlockWithPin(expected);
-  };
-
   return (
     <div className="flex flex-1 flex-col justify-between overflow-y-auto bg-white dark:bg-slate-900 p-4">
       <div>
@@ -152,17 +147,18 @@ export const PinLockScreen: React.FC = () => {
             biometricLinked={Boolean(parent?.webAuthnCredentialId)}
             onSubmitPin={unlockWithPin}
             onBiometric={(method) => unlockWithBiometric(method)}
-            onQuickDemoUnlock={handleQuickDemo}
           />
         )}
       </div>
 
-      <p className="pt-3 text-center font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+      <p className="pt-3 text-center text-[11px] text-slate-400 dark:text-slate-500">
         {isLockedOut
           ? parent?.oauthEmail
             ? `Compte attendu : ${parent.oauthEmail}`
             : 'Vérification Firebase Auth requise'
-          : `Maman : ${parents.maman.pin} · Papa : ${parents.papa.pin} · Enfant : ${kids[0]?.pin ?? '0000'}`}
+          : isParent
+            ? 'Accès protégé · Vérification Google / Apple après 5 erreurs'
+            : 'Code PIN géré depuis les paramètres Parents'}
       </p>
     </div>
   );

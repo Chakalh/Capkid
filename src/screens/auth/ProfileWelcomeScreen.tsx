@@ -63,7 +63,7 @@ export const ProfileWelcomeScreen: React.FC = () => {
                         {p.firstLoginDone
                           ? p.oauthEmail
                             ? `${p.oauthProvider} · ${p.oauthEmail}`
-                            : `PIN (${p.pin}) · ${p.webAuthnCredentialId ? 'Biométrie reliée' : 'PIN'}`
+                            : `Code PIN actif · ${p.webAuthnCredentialId ? 'Biométrie reliée' : 'PIN'}`
                           : 'Validation Google / Apple requise'}
                       </div>
                     </div>

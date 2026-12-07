@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Fingerprint, Loader2, ScanFace } from 'lucide-react';
+import { Delete, Fingerprint, Loader2, ScanFace } from 'lucide-react';
 
 interface PinKeypadProps {
   isParent: boolean;
@@ -7,7 +7,6 @@ interface PinKeypadProps {
   biometricLinked?: boolean;
   onSubmitPin: (pin: string) => { success: boolean; reason?: string };
   onBiometric?: (method: 'Face ID' | 'Touch ID / Empreinte') => Promise<{ success: boolean; reason?: string }> | void;
-  onQuickDemoUnlock: () => void;
 }
 
 export const PinKeypad: React.FC<PinKeypadProps> = ({
@@ -16,7 +15,6 @@ export const PinKeypad: React.FC<PinKeypadProps> = ({
   biometricLinked = false,
   onSubmitPin,
   onBiometric,
-  onQuickDemoUnlock,
 }) => {
   const [buffer, setBuffer] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -36,6 +34,12 @@ export const PinKeypad: React.FC<PinKeypadProps> = ({
         }, 360);
       }
     }
+  };
+
+  const handleBackspace = () => {
+    if (buffer.length === 0) return;
+    setErrorMsg(null);
+    setBuffer((prev) => prev.slice(0, -1));
   };
 
   const handleBiometricClick = async (method: 'Face ID' | 'Touch ID / Empreinte') => {
@@ -150,10 +154,12 @@ export const PinKeypad: React.FC<PinKeypadProps> = ({
         </button>
         <button
           type="button"
-          onClick={onQuickDemoUnlock}
-          className="flex min-h-[44px] items-center justify-center rounded-xl border border-teal-600/40 dark:border-teal-400/40 bg-teal-50 dark:bg-teal-950/50 text-xs font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/60 whitespace-nowrap"
+          onClick={handleBackspace}
+          aria-label="Corriger le dernier chiffre"
+          disabled={buffer.length === 0}
+          className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-45 transition-colors"
         >
-          Démo
+          <Delete className="h-4 w-4" />
         </button>
       </div>
     </div>
