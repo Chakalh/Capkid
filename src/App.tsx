@@ -23,6 +23,7 @@ import { OAuthOnboardingScreen } from './screens/auth/OAuthOnboardingScreen';
 import { PinLockScreen } from './screens/auth/PinLockScreen';
 import { ProfileWelcomeScreen } from './screens/auth/ProfileWelcomeScreen';
 import { SplashScreen } from './screens/auth/SplashScreen';
+import { WatchCompanionScreen } from './screens/WatchCompanionScreen';
 import { KidDocsTab } from './screens/kid/KidDocsTab';
 import { KidNoteMsgTab } from './screens/kid/KidNoteMsgTab';
 import { KidRoutinesTab } from './screens/kid/KidRoutinesTab';
@@ -78,8 +79,30 @@ export default function App() {
     return () => clearInterval(interval);
   }, [tickTimerSecond]);
 
+  const [watchPairParam, setWatchPairParam] = React.useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('watchPair');
+    return raw ? raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) : null;
+  });
+
   const { isInstalled } = usePWAInstall();
   const isParent = AuthService.isParentProfile(activeProfileId);
+
+  if (watchPairParam !== null) {
+    return (
+      <WatchCompanionScreen
+        initialCode={watchPairParam}
+        onExitWatchMode={() => {
+          setWatchPairParam(null);
+          if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('watchPair');
+            window.history.replaceState({}, '', url.toString());
+          }
+        }}
+      />
+    );
+  }
 
   const effectiveViewMode: ViewMode = isInstalled && viewMode === 'split' ? 'app' : viewMode;
 

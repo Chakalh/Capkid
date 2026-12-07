@@ -5,6 +5,9 @@ import { createInitialCapKidData, DEFAULT_BLE_UUIDS } from '../data/schoolHolida
 import {
   validatePushNotificationBody,
   validatePushRegistrationBody,
+  validateWatchHeartbeatBody,
+  validateWatchPairingClaimBody,
+  validateWatchPairingCreateBody,
   verifyFirebaseIdTokenWithCerts,
 } from '../server/pushSecurity.ts';
 import { AuthService, MAX_PARENT_PIN_ATTEMPTS } from '../services/AuthService.ts';
@@ -367,4 +370,54 @@ test('Security: pushSecurity verifies RS256 Firebase JWT signatures and enforces
   assert.equal(redacted.ok, true);
   assert.equal(redacted.data?.title, 'Rappel CapKid');
   assert.equal(redacted.data?.body, '');
+});
+
+test('Watch pairing validators & detailed Wi-Fi scan enforce strict codes and honest results', async () => {
+  assert.equal(
+    validateWatchPairingCreateBody({ familyId: 'famille-demo-bad' }).ok,
+    true,
+  );
+  assert.equal(
+    validateWatchPairingCreateBody({ familyId: 'famille-capkid-demo' }).ok,
+    false,
+  );
+  assert.equal(
+    validateWatchPairingClaimBody({
+      code: 'A7K9M2',
+      watchName: 'Galaxy Watch Léo',
+      platform: 'Wear OS',
+      batteryPct: 84,
+    }).ok,
+    true,
+  );
+  assert.equal(
+    validateWatchPairingClaimBody({
+      code: 'BAD',
+      watchName: 'Watch',
+      platform: 'Wear OS',
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateWatchHeartbeatBody({
+      code: 'A7K9M2',
+      watchSecret: 'a'.repeat(48),
+      batteryPct: 80,
+    }).ok,
+    true,
+  );
+  assert.equal(
+    validateWatchHeartbeatBody({
+      code: 'A7K9M2',
+      watchSecret: 'short',
+    }).ok,
+    false,
+  );
+
+  const summary = await DeviceDiscoveryService.scanWifiWatchesDetailed({
+    filter: 'watchOS',
+  });
+  assert.equal(summary.probedCount, 1);
+  assert.equal(summary.reachableCount, 0);
+  assert.equal(summary.results[0].status, 'unreachable');
 });

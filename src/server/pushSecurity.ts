@@ -243,3 +243,132 @@ export function validatePushNotificationBody(body: unknown): {
     },
   };
 }
+
+export type ValidatedWatchPlatform =
+  | 'watchOS'
+  | 'Wear OS'
+  | 'Garmin'
+  | 'Fitbit / Pixel Watch'
+  | 'Montre Enfant 4G/GPS'
+  | 'Wi-Fi CapKid';
+
+export interface ValidatedWatchPairCreateBody {
+  familyId: string;
+  suggestedPlatform?: ValidatedWatchPlatform;
+  label?: string;
+}
+
+export interface ValidatedWatchPairClaimBody {
+  code: string;
+  watchName: string;
+  platform: ValidatedWatchPlatform;
+  batteryPct: number;
+}
+
+export interface ValidatedWatchHeartbeatBody {
+  code: string;
+  watchSecret: string;
+  batteryPct?: number;
+}
+
+export const WATCH_PAIR_CODE_RE = /^[A-Z0-9]{6}$/;
+const ALLOWED_WATCH_PLATFORMS = new Set<ValidatedWatchPlatform>([
+  'watchOS',
+  'Wear OS',
+  'Garmin',
+  'Fitbit / Pixel Watch',
+  'Montre Enfant 4G/GPS',
+  'Wi-Fi CapKid',
+]);
+
+export function validateWatchPairingCreateBody(body: unknown): {
+  ok: boolean;
+  data?: ValidatedWatchPairCreateBody;
+  error?: string;
+} {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: 'Corps JSON invalide.' };
+  }
+  const raw = body as Record<string, unknown>;
+  const familyId = typeof raw.familyId === 'string' ? raw.familyId.trim() : '';
+  if (!SAFE_ID_RE.test(familyId) || familyId === 'famille-capkid-demo') {
+    return { ok: false, error: 'Identifiant famille invalide ou réservé.' };
+  }
+
+  let suggestedPlatform: ValidatedWatchPlatform | undefined;
+  if (typeof raw.suggestedPlatform === 'string' && raw.suggestedPlatform.trim()) {
+    const p = raw.suggestedPlatform.trim() as ValidatedWatchPlatform;
+    if (!ALLOWED_WATCH_PLATFORMS.has(p)) {
+      return { ok: false, error: 'Plateforme montre non reconnue.' };
+    }
+    suggestedPlatform = p;
+  }
+
+  const label =
+    typeof raw.label === 'string' && raw.label.trim()
+      ? raw.label.trim().slice(0, 60)
+      : undefined;
+
+  return { ok: true, data: { familyId, suggestedPlatform, label } };
+}
+
+export function validateWatchPairingClaimBody(body: unknown): {
+  ok: boolean;
+  data?: ValidatedWatchPairClaimBody;
+  error?: string;
+} {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: 'Corps JSON invalide.' };
+  }
+  const raw = body as Record<string, unknown>;
+  const code = typeof raw.code === 'string' ? raw.code.trim().toUpperCase() : '';
+  const watchName = typeof raw.watchName === 'string' ? raw.watchName.trim().slice(0, 60) : '';
+  const platformRaw = typeof raw.platform === 'string' ? raw.platform.trim() : 'Wear OS';
+  const batteryRaw = typeof raw.batteryPct === 'number' ? raw.batteryPct : 100;
+
+  if (!WATCH_PAIR_CODE_RE.test(code)) {
+    return { ok: false, error: 'Code d’association invalide (6 caractères attendus).' };
+  }
+  if (!watchName) {
+    return { ok: false, error: 'Nom de la montre requis.' };
+  }
+  const platform: ValidatedWatchPlatform = ALLOWED_WATCH_PLATFORMS.has(
+    platformRaw as ValidatedWatchPlatform,
+  )
+    ? (platformRaw as ValidatedWatchPlatform)
+    : 'Wear OS';
+
+  const batteryPct = Math.max(0, Math.min(100, Math.round(Number.isFinite(batteryRaw) ? batteryRaw : 100)));
+
+  return {
+    ok: true,
+    data: { code, watchName, platform, batteryPct },
+  };
+}
+
+export function validateWatchHeartbeatBody(body: unknown): {
+  ok: boolean;
+  data?: ValidatedWatchHeartbeatBody;
+  error?: string;
+} {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: 'Corps JSON invalide.' };
+  }
+  const raw = body as Record<string, unknown>;
+  const code = typeof raw.code === 'string' ? raw.code.trim().toUpperCase() : '';
+  const watchSecret = typeof raw.watchSecret === 'string' ? raw.watchSecret.trim() : '';
+
+  if (!WATCH_PAIR_CODE_RE.test(code)) {
+    return { ok: false, error: 'Code montre invalide.' };
+  }
+  if (!/^[a-fA-F0-9]{24,128}$/.test(watchSecret)) {
+    return { ok: false, error: 'Jeton compagnon montre invalide.' };
+  }
+
+  let batteryPct: number | undefined;
+  if (typeof raw.batteryPct === 'number' && Number.isFinite(raw.batteryPct)) {
+    batteryPct = Math.max(0, Math.min(100, Math.round(raw.batteryPct)));
+  }
+
+  return { ok: true, data: { code, watchSecret, batteryPct } };
+}

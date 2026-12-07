@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   BellRing,
   Bluetooth,
+  Check,
   ChevronDown,
   Cloud,
   Copy,
@@ -10,6 +12,7 @@ import {
   Loader2,
   Moon,
   Plus,
+  QrCode,
   Radar,
   RefreshCw,
   Sun,
@@ -24,8 +27,12 @@ import {
   DeviceDiscoveryService,
   type NetworkConnectionStatus,
   type WatchWifiFilter,
-  type WifiProbeResult,
+  type WifiScanSummary,
 } from '../../services/DeviceDiscoveryService';
+import {
+  WatchPairingService,
+  type WatchPairingSessionInfo,
+} from '../../services/WatchPairingService';
 import {
   WebAuthnBiometricService,
   type BiometricCapability,
@@ -102,8 +109,14 @@ export const ParentSettingsTab: React.FC = () => {
   const [wifiHostInput, setWifiHostInput] = useState('');
   const [wifiDeviceNameInput, setWifiDeviceNameInput] = useState('');
   const [wifiScanning, setWifiScanning] = useState(false);
-  const [wifiResults, setWifiResults] = useState<WifiProbeResult[]>([]);
-  const [showUnreachableWifi, setShowUnreachableWifi] = useState(false);
+  const [wifiProgress, setWifiProgress] = useState<{ checked: number; total: number } | null>(null);
+  const [wifiScanSummary, setWifiScanSummary] = useState<WifiScanSummary | null>(null);
+
+  const [pairingSession, setPairingSession] = useState<WatchPairingSessionInfo | null>(null);
+  const [pairingQrUrl, setPairingQrUrl] = useState<string>('');
+  const [pairingCreating, setPairingCreating] = useState(false);
+  const [pairingError, setPairingError] = useState<string | null>(null);
+  const [pairingLinkCopied, setPairingLinkCopied] = useState(false);
 
   const [uuidDrafts, setUuidDrafts] = useState<BleUuidConfig>(bleUuids);
   const [familyIdDraft, setFamilyIdDraft] = useState(settings.familyId);
@@ -145,6 +158,56 @@ export const ParentSettingsTab: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!pairingSession?.pairingUrl) {
+      setPairingQrUrl('');
+      return;
+    }
+    let cancelled = false;
+    void QRCode.toDataURL(pairingSession.pairingUrl, {
+      width: 156,
+      margin: 1,
+      color: { dark: '#0F172A', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (!cancelled) setPairingQrUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setPairingQrUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pairingSession?.pairingUrl]);
+
+  useEffect(() => {
+    if (!pairingSession?.code) return;
+    let active = true;
+    const interval = setInterval(() => {
+      void WatchPairingService.pollPairingStatus(pairingSession.code).then((res) => {
+        if (!active || !res.ok) return;
+        if (res.status.status === 'paired' && res.status.watchName && res.status.platform) {
+          addPairedDevice(
+            res.status.watchName,
+            `Montre connectée Wi-Fi (${res.status.platform})`,
+            res.status.platform,
+            {
+              transport: 'Wi-Fi',
+              addressOrEndpoint: `relay:${pairingSession.code}`,
+              batteryPct: res.status.batteryPct ?? 90,
+            },
+          );
+          setPairingSession(null);
+          showToast(`${res.status.watchName} connectée en Wi-Fi`);
+        }
+      });
+    }, 2000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [pairingSession?.code, addPairedDevice, showToast]);
+
   const handleBluetoothScan = async () => {
     setBleScanning(true);
     setBleScanFeedback(null);
@@ -158,18 +221,58 @@ export const ParentSettingsTab: React.FC = () => {
 
   const handleWifiScan = async () => {
     setWifiScanning(true);
-    setShowUnreachableWifi(false);
+    setWifiProgress(null);
     setWifiStatus(DeviceDiscoveryService.getNetworkConnectionStatus());
     try {
-      const results = await DeviceDiscoveryService.scanWifiWatches({
+      const summary = await DeviceDiscoveryService.scanWifiWatchesDetailed({
         filter: watchWifiFilter,
         customTarget: wifiHostInput,
         customPlatform: watchWifiFilter === 'all' ? undefined : watchWifiFilter,
+        onProgress: (checked, total) => setWifiProgress({ checked, total }),
       });
-      setWifiResults(results);
+      setWifiScanSummary(summary);
     } finally {
       setWifiScanning(false);
     }
+  };
+
+  const handleCreateWatchQr = async () => {
+    setPairingCreating(true);
+    setPairingError(null);
+    const res = await WatchPairingService.createPairingSession(
+      settings.familyId,
+      watchWifiFilter === 'all' ? undefined : watchWifiFilter,
+      wifiDeviceNameInput.trim() || undefined,
+    );
+    setPairingCreating(false);
+    if (!res.ok) {
+      setPairingError(res.error);
+      return;
+    }
+    setPairingSession(res.session);
+  };
+
+  const handleBridgePhoneWatch = async () => {
+    await enableBackgroundPush();
+    const chosenPlatform: WatchPlatform =
+      watchWifiFilter === 'all' ? 'Wear OS' : watchWifiFilter;
+    const defaultLabel =
+      chosenPlatform === 'watchOS'
+        ? 'Apple Watch (via iPhone)'
+        : chosenPlatform === 'Garmin'
+          ? 'Garmin (via Connect)'
+          : chosenPlatform === 'Fitbit / Pixel Watch'
+            ? 'Fitbit / Pixel Watch'
+            : chosenPlatform === 'Montre Enfant 4G/GPS'
+              ? 'Montre Enfant 4G'
+              : 'Galaxy Watch / Wear OS';
+    const watchName = wifiDeviceNameInput.trim() || defaultLabel;
+    addPairedDevice(watchName, `Montre connectée (${chosenPlatform})`, chosenPlatform, {
+      transport: 'Wi-Fi',
+      addressOrEndpoint: 'phone-notification-bridge',
+    });
+    setWifiDeviceNameInput('');
+    showToast(`${watchName} reliée aux notifications`);
   };
 
   const handleAddDevice = () => {
@@ -322,7 +425,7 @@ export const ParentSettingsTab: React.FC = () => {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      Montres connectées sur votre Wi-Fi
+                      Montres connectées en Wi-Fi
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 dark:text-slate-400">
                       <span
@@ -334,8 +437,16 @@ export const ParentSettingsTab: React.FC = () => {
                       >
                         {wifiStatus.online ? 'Wi-Fi actif' : 'Hors-ligne'}
                       </span>
+                      {wifiScanSummary?.subnetInfo.subnetPrefix && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono">
+                            {wifiScanSummary.subnetInfo.subnetPrefix}.x
+                          </span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
-                      <span>Toutes marques compatibles</span>
+                      <span>Toutes marques</span>
                     </div>
                   </div>
                 </div>
@@ -367,135 +478,219 @@ export const ParentSettingsTab: React.FC = () => {
                   ))}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={wifiDeviceNameInput}
-                    onChange={(e) => setWifiDeviceNameInput(e.target.value)}
-                    placeholder="Nom (ex. Montre de Papa)"
-                    className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                  <input
-                    type="text"
-                    value={wifiHostInput}
-                    onChange={(e) => setWifiHostInput(e.target.value)}
-                    placeholder="Adresse Wi-Fi (optionnel)"
-                    className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                </div>
+                {/* Primary effective Wi-Fi watch connection: QR Code / 6-char pairing */}
+                <div className="rounded-xl border border-teal-200 dark:border-teal-900/70 bg-teal-50/60 dark:bg-teal-950/30 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        Associer une montre via QR Code / Code Wi-Fi
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                        Scannez depuis le navigateur de la montre ou un autre appareil sur le Wi-Fi.
+                      </p>
+                    </div>
+                  </div>
 
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={wifiScanning}
-                    onClick={() => void handleWifiScan()}
-                    className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 px-4 text-xs font-bold text-white transition-colors active:scale-[0.99] whitespace-nowrap"
-                  >
-                    {wifiScanning ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Wifi className="h-4 w-4" />
-                    )}
-                    <span>
-                      {wifiScanning
-                        ? 'Recherche en cours…'
-                        : 'Rechercher des montres en Wi-Fi'}
-                    </span>
-                  </button>
-                  {wifiHostInput.trim() && (
+                  {!pairingSession ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        pairWifiDevice(
-                          wifiDeviceNameInput,
-                          wifiHostInput,
-                          watchWifiFilter === 'all' ? undefined : watchWifiFilter,
-                        );
-                        setWifiHostInput('');
-                        setWifiDeviceNameInput('');
-                      }}
-                      className="flex min-h-[46px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-3.5 text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                      disabled={pairingCreating}
+                      onClick={() => void handleCreateWatchQr()}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 px-4 text-xs font-bold text-white transition-colors"
                     >
-                      <Plus className="h-4 w-4" />
-                      <span>Associer</span>
+                      {pairingCreating ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <QrCode className="h-4 w-4" />
+                      )}
+                      <span>
+                        {pairingCreating
+                          ? 'Création du code Wi-Fi…'
+                          : 'Générer un QR Code & code Wi-Fi'}
+                      </span>
                     </button>
+                  ) : (
+                    <div className="rounded-xl border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 p-3 space-y-2.5">
+                      <div className="flex flex-col sm:flex-row items-center gap-3">
+                        {pairingQrUrl && (
+                          <img
+                            src={pairingQrUrl}
+                            alt="QR Code d'association montre Wi-Fi"
+                            className="h-28 w-28 rounded-lg border border-slate-200 bg-white p-1 shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1 text-center sm:text-left space-y-1.5">
+                          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            Code d’association à saisir :
+                          </div>
+                          <div className="font-mono text-xl font-extrabold tracking-[0.22em] text-teal-700 dark:text-teal-400">
+                            {pairingSession.code}
+                          </div>
+                          <div className="flex items-center justify-center sm:justify-start gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 font-semibold">
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <span>En attente de connexion de la montre…</span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard
+                                  ?.writeText(pairingSession.pairingUrl)
+                                  .then(() => {
+                                    setPairingLinkCopied(true);
+                                    setTimeout(() => setPairingLinkCopied(false), 1800);
+                                  });
+                              }}
+                              className="flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                            >
+                              {pairingLinkCopied ? (
+                                <Check className="h-3 w-3 text-emerald-600" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              <span>{pairingLinkCopied ? 'Lien copié' : 'Copier le lien'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPairingSession(null)}
+                              className="min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                            >
+                              Annuler
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {pairingError && (
+                    <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                      {pairingError}
+                    </p>
                   )}
                 </div>
 
-                {wifiResults.length > 0 && (() => {
-                  const reachable = wifiResults.filter((r) => r.status !== 'unreachable');
-                  const unreachable = wifiResults.filter((r) => r.status === 'unreachable');
-                  const displayed = showUnreachableWifi
-                    ? wifiResults
-                    : reachable.length > 0
-                      ? reachable
-                      : wifiResults;
+                {/* Local LAN IP Scan */}
+                <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={wifiDeviceNameInput}
+                      onChange={(e) => setWifiDeviceNameInput(e.target.value)}
+                      placeholder="Nom (ex. Montre de Papa)"
+                      className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      value={wifiHostInput}
+                      onChange={(e) => setWifiHostInput(e.target.value)}
+                      placeholder="IP locale (ex. 192.168.1.45)"
+                      className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
 
-                  return (
-                    <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-3">
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>
-                          {reachable.length > 0
-                            ? `${reachable.length} montre(s) détectée(s)`
-                            : 'Choisissez votre montre à associer'}
-                        </span>
-                        {reachable.length > 0 && unreachable.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setShowUnreachableWifi((v) => !v)}
-                            className="font-semibold text-teal-700 dark:text-teal-400 hover:underline"
-                          >
-                            {showUnreachableWifi
-                              ? 'Masquer autres marques'
-                              : `Voir toutes (${wifiResults.length})`}
-                          </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={wifiScanning}
+                      onClick={() => void handleWifiScan()}
+                      className="flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 px-3.5 text-xs font-bold text-slate-800 dark:text-slate-100 transition-colors whitespace-nowrap"
+                    >
+                      {wifiScanning ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-teal-600" />
+                      ) : (
+                        <Wifi className="h-4 w-4 text-teal-600" />
+                      )}
+                      <span>
+                        {wifiScanning
+                          ? wifiProgress
+                            ? `Analyse Wi-Fi (${wifiProgress.checked}/${wifiProgress.total})…`
+                            : 'Analyse du Wi-Fi local…'
+                          : 'Scanner mon Wi-Fi local'}
+                      </span>
+                    </button>
+                    {wifiHostInput.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          pairWifiDevice(
+                            wifiDeviceNameInput,
+                            wifiHostInput,
+                            watchWifiFilter === 'all' ? undefined : watchWifiFilter,
+                          );
+                          setWifiHostInput('');
+                          setWifiDeviceNameInput('');
+                        }}
+                        className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-teal-700 px-3.5 text-xs font-bold text-white whitespace-nowrap"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>Associer IP</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {wifiScanSummary && (() => {
+                    const reachable = wifiScanSummary.results.filter(
+                      (r) => r.status === 'reachable',
+                    );
+                    return (
+                      <div className="space-y-2 pt-1">
+                        {reachable.length > 0 ? (
+                          <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20 px-3">
+                            {reachable.map((res) => (
+                              <div
+                                key={res.id + res.target}
+                                className="flex items-center justify-between gap-2 py-2.5"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                    {res.label}
+                                  </div>
+                                  <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                    Détectée sur le Wi-Fi · {res.latencyMs ?? 1} ms
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    pairWifiDevice(
+                                      wifiDeviceNameInput.trim() || res.detectedName || res.label,
+                                      res.target,
+                                      res.detectedPlatform ??
+                                        (watchWifiFilter === 'all' ? 'Wear OS' : watchWifiFilter),
+                                    )
+                                  }
+                                  className="min-h-[38px] shrink-0 rounded-xl bg-teal-700 px-3 text-xs font-bold text-white"
+                                >
+                                  Associer
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-3">
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                              Aucune montre n’expose de serveur HTTP ouvert sur le Wi-Fi ({wifiScanSummary.probedCount} adresses vérifiées
+                              {wifiScanSummary.mixedContentLimited
+                                ? ' ; certaines IP locales HTTP sont bloquées par la sécurité HTTPS du navigateur'
+                                : ''}
+                              ). Utilisez le <strong>QR Code Wi-Fi</strong> ou le relais notifications ci-dessous.
+                            </p>
+                          </div>
                         )}
                       </div>
+                    );
+                  })()}
+                </div>
 
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {displayed.map((res) => (
-                          <div
-                            key={res.id + res.target}
-                            className="flex items-center justify-between gap-2 py-2.5"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                {res.label}
-                              </div>
-                              <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                                <span
-                                  className={
-                                    res.status === 'reachable'
-                                      ? 'font-semibold text-emerald-700 dark:text-emerald-400'
-                                      : ''
-                                  }
-                                >
-                                  {res.status === 'reachable'
-                                    ? `Détectée sur votre Wi-Fi`
-                                    : 'Compatible · Association directe'}
-                                </span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                pairWifiDevice(
-                                  wifiDeviceNameInput.trim() || res.detectedName || res.label,
-                                  res.target,
-                                  res.detectedPlatform ??
-                                    (watchWifiFilter === 'all' ? 'Wear OS' : watchWifiFilter),
-                                )
-                              }
-                              className="min-h-[40px] shrink-0 rounded-xl border border-teal-700/25 dark:border-teal-500/30 bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/60 px-3.5 text-xs font-bold text-teal-800 dark:text-teal-300 whitespace-nowrap"
-                            >
-                              Associer
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })()}
+                <button
+                  type="button"
+                  onClick={() => void handleBridgePhoneWatch()}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-orange-200 dark:border-orange-900/70 bg-orange-50 dark:bg-orange-950/30 hover:bg-orange-100 dark:hover:bg-orange-950/50 px-3 text-xs font-bold text-orange-800 dark:text-orange-300 transition-colors"
+                >
+                  <BellRing className="h-3.5 w-3.5" />
+                  <span>Montre déjà reliée à ce téléphone (activer notifications)</span>
+                </button>
               </div>
             )}
           </div>

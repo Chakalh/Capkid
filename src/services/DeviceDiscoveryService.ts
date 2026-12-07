@@ -1,5 +1,5 @@
 import type { WatchPlatform } from '../types/capkid';
-import { sanitizeWifiProbeInput } from './SecuritySanitizer.ts';
+import { isLocalOrPrivateHost, sanitizeWifiProbeInput } from './SecuritySanitizer.ts';
 
 export interface NetworkConnectionStatus {
   online: boolean;
@@ -7,6 +7,7 @@ export interface NetworkConnectionStatus {
   effectiveType?: string;
   downlinkMbps?: number;
   isLikelyWifi: boolean;
+  isHttpsOrigin: boolean;
 }
 
 export type WatchWifiFilter = 'all' | WatchPlatform;
@@ -30,6 +31,21 @@ export interface WifiProbeResult {
   ecosystemNote?: string;
   batteryPct?: number;
   detail: string;
+}
+
+export interface LocalSubnetInfo {
+  localIp?: string;
+  subnetPrefix?: string;
+  maskedByBrowser: boolean;
+}
+
+export interface WifiScanSummary {
+  results: WifiProbeResult[];
+  reachableCount: number;
+  blockedHttpsCount: number;
+  probedCount: number;
+  subnetInfo: LocalSubnetInfo;
+  mixedContentLimited: boolean;
 }
 
 export const DEFAULT_WIFI_WATCH_TARGETS: WifiWatchTarget[] = [
@@ -72,6 +88,8 @@ export const DEFAULT_WIFI_WATCH_TARGETS: WifiWatchTarget[] = [
 ];
 
 export const DEFAULT_WIFI_PROBE_TARGETS = DEFAULT_WIFI_WATCH_TARGETS;
+
+const WATCH_COMPANION_PORTS = [8080, 8443, 8123];
 
 export function inferWifiWatchPlatform(
   input: string,
@@ -117,17 +135,50 @@ export function inferWifiWatchPlatform(
   return fallback;
 }
 
+function expandLocalCompanionUrls(displayTarget: string, baseUrls: string[]): string[] {
+  const hasPort = /:\d+$/.test(displayTarget);
+  const hostOnly = displayTarget.replace(/:\d+$/, '');
+  const isHttpsPage =
+    typeof window !== 'undefined' && window.location.protocol === 'https:';
+
+  if (hasPort || !isLocalOrPrivateHost(hostOnly)) {
+    return baseUrls;
+  }
+
+  const expanded = [...baseUrls];
+  const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(hostOnly);
+  if (isIp) {
+    for (const port of WATCH_COMPANION_PORTS) {
+      if (port === 8443) {
+        expanded.push(`https://${hostOnly}:${port}`);
+      } else if (!isHttpsPage) {
+        expanded.push(`http://${hostOnly}:${port}`);
+      } else {
+        expanded.push(`https://${hostOnly}:${port}`);
+        expanded.push(`http://${hostOnly}:${port}`);
+      }
+    }
+  }
+  return Array.from(new Set(expanded));
+}
+
 function normalizeProbeUrl(rawInput: string): { displayTarget: string; urls: string[] } {
   const sanitized = sanitizeWifiProbeInput(rawInput);
+  if (!sanitized.valid || sanitized.urls.length === 0) {
+    return {
+      displayTarget: sanitized.displayTarget,
+      urls: sanitized.urls,
+    };
+  }
   return {
     displayTarget: sanitized.displayTarget,
-    urls: sanitized.urls,
+    urls: expandLocalCompanionUrls(sanitized.displayTarget, sanitized.urls),
   };
 }
 
 async function probeSingleUrl(
   url: string,
-  timeoutMs = 1500,
+  timeoutMs = 1100,
 ): Promise<{
   ok: boolean;
   latencyMs: number;
@@ -139,6 +190,26 @@ async function probeSingleUrl(
   };
 }> {
   const start = performance.now();
+  const isHttpsPage =
+    typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const isHttpTarget = url.startsWith('http://');
+  const hostname = (() => {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return '';
+    }
+  })();
+
+  // Browsers block http:// LAN requests from https:// pages except localhost/127.0.0.1
+  if (isHttpsPage && isHttpTarget && hostname !== 'localhost' && hostname !== '127.0.0.1') {
+    return {
+      ok: false,
+      latencyMs: 1,
+      blockedByHttps: true,
+    };
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -176,9 +247,6 @@ async function probeSingleUrl(
       const latencyMs = Math.max(1, Math.round(performance.now() - start));
       return { ok: true, latencyMs };
     } catch {
-      const isHttpsPage =
-        typeof window !== 'undefined' && window.location.protocol === 'https:';
-      const isHttpTarget = url.startsWith('http://');
       return {
         ok: false,
         latencyMs: Math.max(1, Math.round(performance.now() - start)),
@@ -197,8 +265,10 @@ export const DeviceDiscoveryService = {
 
   getNetworkConnectionStatus(): NetworkConnectionStatus {
     const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const isHttpsOrigin =
+      typeof window !== 'undefined' && window.location.protocol === 'https:';
     if (typeof navigator === 'undefined') {
-      return { online: true, type: 'inconnu', isLikelyWifi: false };
+      return { online: true, type: 'inconnu', isLikelyWifi: false, isHttpsOrigin };
     }
     const nav = navigator as Navigator & {
       connection?: {
@@ -218,7 +288,69 @@ export const DeviceDiscoveryService = {
       effectiveType: conn?.effectiveType,
       downlinkMbps: conn?.downlink,
       isLikelyWifi,
+      isHttpsOrigin,
     };
+  },
+
+  async detectLocalLanSubnet(timeoutMs = 750): Promise<LocalSubnetInfo> {
+    if (typeof window === 'undefined' || typeof RTCPeerConnection === 'undefined') {
+      return { maskedByBrowser: true };
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let pc: RTCPeerConnection | null = null;
+      const finish = (info: LocalSubnetInfo) => {
+        if (settled) return;
+        settled = true;
+        try {
+          pc?.close();
+        } catch {
+          // Ignore close error
+        }
+        resolve(info);
+      };
+
+      const timer = setTimeout(() => {
+        finish({ maskedByBrowser: true });
+      }, timeoutMs);
+
+      try {
+        pc = new RTCPeerConnection({ iceServers: [] });
+        pc.createDataChannel('capkid-lan-probe');
+        pc.onicecandidate = (event) => {
+          const cand = event.candidate?.candidate;
+          if (!cand) {
+            clearTimeout(timer);
+            finish({ maskedByBrowser: true });
+            return;
+          }
+          const ipMatch = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/.exec(cand);
+          if (ipMatch) {
+            const ip = ipMatch[1];
+            if (isLocalOrPrivateHost(ip) && !ip.startsWith('127.')) {
+              const parts = ip.split('.');
+              clearTimeout(timer);
+              finish({
+                localIp: ip,
+                subnetPrefix: `${parts[0]}.${parts[1]}.${parts[2]}`,
+                maskedByBrowser: false,
+              });
+            }
+          }
+        };
+        void pc
+          .createOffer()
+          .then((offer) => pc?.setLocalDescription(offer))
+          .catch(() => {
+            clearTimeout(timer);
+            finish({ maskedByBrowser: true });
+          });
+      } catch {
+        clearTimeout(timer);
+        finish({ maskedByBrowser: true });
+      }
+    });
   },
 
   async probeWifiTarget(
@@ -226,6 +358,7 @@ export const DeviceDiscoveryService = {
     label?: string,
     fallbackPlatform: WatchPlatform = 'Wear OS',
     ecosystemNote?: string,
+    timeoutMs = 1100,
   ): Promise<WifiProbeResult> {
     const { displayTarget, urls } = normalizeProbeUrl(hostOrUrl);
     if (urls.length === 0) {
@@ -247,7 +380,7 @@ export const DeviceDiscoveryService = {
     let sawHttpsBlock = false;
 
     for (const url of urls) {
-      const attempt = await probeSingleUrl(url);
+      const attempt = await probeSingleUrl(url, timeoutMs);
       if (attempt.ok) {
         return {
           id: `wifi_${displayTarget.replace(/[^a-zA-Z0-9]/g, '_')}`,
@@ -279,7 +412,7 @@ export const DeviceDiscoveryService = {
         detectedPlatform: inferredPlatform,
         ecosystemNote,
         detail:
-          'Bloqué par sécurité HTTPS navigateur ou montre en veille. Association directe possible.',
+          'Bloqué par sécurité HTTPS navigateur (http:// local). Utilisez le QR Code Wi-Fi ci-dessous.',
       };
     }
 
@@ -292,16 +425,19 @@ export const DeviceDiscoveryService = {
       detectedName: label || displayTarget,
       detectedPlatform: inferredPlatform,
       ecosystemNote,
-      detail: `Non détectée sur ${displayTarget} — vérifiez le même réseau Wi-Fi.`,
+      detail: `Aucune réponse sur ${displayTarget}.`,
     };
   },
 
-  async scanWifiWatches(options?: {
+  async scanWifiWatchesDetailed(options?: {
     filter?: WatchWifiFilter;
     customTarget?: string;
     customPlatform?: WatchPlatform;
-  }): Promise<WifiProbeResult[]> {
+    onProgress?: (checked: number, total: number) => void;
+  }): Promise<WifiScanSummary> {
     const filter = options?.filter ?? 'all';
+    const netStatus = this.getNetworkConnectionStatus();
+    const subnetInfo = await this.detectLocalLanSubnet();
     const targets: WifiWatchTarget[] = [];
     const trimmedCustom = options?.customTarget?.trim();
 
@@ -310,11 +446,26 @@ export const DeviceDiscoveryService = {
         options?.customPlatform ||
         inferWifiWatchPlatform(trimmedCustom, filter === 'all' ? 'Wear OS' : filter);
       targets.push({
-        label: `Montre ${trimmedCustom}`,
+        label: `Cible ${trimmedCustom}`,
         host: trimmedCustom,
         platform: customPlatform,
         ecosystemNote: `Cible Wi-Fi personnalisée (${customPlatform})`,
       });
+    }
+
+    // Add local companion endpoints (localhost bridge + common CapKid module AP + detected LAN hosts if non-HTTPS)
+    if (subnetInfo.subnetPrefix && !netStatus.isHttpsOrigin) {
+      for (const hostOctet of [2, 10, 20, 25, 30, 45, 50, 100, 101, 102, 105]) {
+        const candidateIp = `${subnetInfo.subnetPrefix}.${hostOctet}`;
+        if (candidateIp !== subnetInfo.localIp) {
+          targets.push({
+            label: `Appareil réseau (${candidateIp})`,
+            host: candidateIp,
+            platform: filter === 'all' ? 'Wear OS' : filter,
+            ecosystemNote: `Détecté sur le sous-réseau ${subnetInfo.subnetPrefix}.x`,
+          });
+        }
+      }
     }
 
     for (const t of DEFAULT_WIFI_WATCH_TARGETS) {
@@ -324,11 +475,50 @@ export const DeviceDiscoveryService = {
       }
     }
 
-    return Promise.all(
-      targets.map((t) =>
-        this.probeWifiTarget(t.host, t.label, t.platform, t.ecosystemNote),
-      ),
-    );
+    const total = targets.length;
+    let checked = 0;
+    const results: WifiProbeResult[] = [];
+    const batchSize = 4;
+
+    for (let i = 0; i < targets.length; i += batchSize) {
+      const batch = targets.slice(i, i + batchSize);
+      const batchRes = await Promise.all(
+        batch.map(async (t) => {
+          const res = await this.probeWifiTarget(
+            t.host,
+            t.label,
+            t.platform,
+            t.ecosystemNote,
+            650,
+          );
+          checked += 1;
+          options?.onProgress?.(checked, total);
+          return res;
+        }),
+      );
+      results.push(...batchRes);
+    }
+
+    const reachableCount = results.filter((r) => r.status === 'reachable').length;
+    const blockedHttpsCount = results.filter((r) => r.status === 'blocked_https').length;
+
+    return {
+      results,
+      reachableCount,
+      blockedHttpsCount,
+      probedCount: total,
+      subnetInfo,
+      mixedContentLimited: netStatus.isHttpsOrigin && blockedHttpsCount > 0,
+    };
+  },
+
+  async scanWifiWatches(options?: {
+    filter?: WatchWifiFilter;
+    customTarget?: string;
+    customPlatform?: WatchPlatform;
+  }): Promise<WifiProbeResult[]> {
+    const summary = await this.scanWifiWatchesDetailed(options);
+    return summary.results;
   },
 
   async scanLocalWifiTargets(customTarget?: string): Promise<WifiProbeResult[]> {
