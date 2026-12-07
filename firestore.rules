@@ -123,7 +123,9 @@ service cloud.firestore {
     }
 
     match /families/{familyId} {
-      allow get: if isSignedIn() && isValidId(familyId) && request.auth.uid in existing().authorizedUids;
+      allow get: if isSignedIn()
+        && isValidId(familyId)
+        && (resource == null || request.auth.uid in existing().authorizedUids);
       allow list: if isSignedIn() && request.auth.uid in resource.data.authorizedUids;
       allow create: if isVerifiedUser()
         && isValidId(familyId)

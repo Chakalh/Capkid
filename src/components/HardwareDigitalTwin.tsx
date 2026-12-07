@@ -1,15 +1,20 @@
 import React from 'react';
-import { Bluetooth, CheckCircle2, Cpu, RotateCcw, Trash2, Vibrate, Watch } from 'lucide-react';
+import { BellRing, Bluetooth, CheckCircle2, Cpu, RotateCcw, Square, Trash2, Vibrate, Volume2, VolumeX, Watch } from 'lucide-react';
+import { BUZZER_PATTERN_LABELS } from '../services/BleManagerService';
 import { useCapKidStore } from '../store/useCapKidStore';
 
 export const HardwareDigitalTwin: React.FC = () => {
   const ble = useCapKidStore((s) => s.ble);
   const bleUuids = useCapKidStore((s) => s.bleUuids);
+  const buzzerConfig = useCapKidStore((s) => s.buzzerConfig);
   const hwLogs = useCapKidStore((s) => s.hwLogs);
   const lastWatchPayload = useCapKidStore((s) => s.lastWatchPayload);
   const adjustTimerMinutes = useCapKidStore((s) => s.adjustTimerMinutes);
   const toggleTimerRunning = useCapKidStore((s) => s.toggleTimerRunning);
   const resetTimerZero = useCapKidStore((s) => s.resetTimerZero);
+  const toggleBuzzerMute = useCapKidStore((s) => s.toggleBuzzerMute);
+  const triggerTimerBuzzerTest = useCapKidStore((s) => s.triggerTimerBuzzerTest);
+  const stopTimerBuzzer = useCapKidStore((s) => s.stopTimerBuzzer);
   const triggerHapticTest = useCapKidStore((s) => s.triggerHapticTest);
   const simulateBraceletAck = useCapKidStore((s) => s.simulateBraceletAck);
   const discoverAndPairBluetoothDevice = useCapKidStore((s) => s.discoverAndPairBluetoothDevice);
@@ -91,6 +96,60 @@ export const HardwareDigitalTwin: React.FC = () => {
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
+          </div>
+
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {buzzerConfig.enabled ? (
+                <Volume2
+                  className={`h-4 w-4 shrink-0 ${
+                    ble.buzzerActive
+                      ? 'text-orange-600 dark:text-orange-400 animate-pulse'
+                      : 'text-teal-700 dark:text-teal-400'
+                  }`}
+                />
+              ) : (
+                <VolumeX className="h-4 w-4 shrink-0 text-slate-400" />
+              )}
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-slate-900 dark:text-slate-100 truncate">
+                  Buzzer Piézo {ble.buzzerActive ? '· ACTIF' : buzzerConfig.enabled ? `· ${buzzerConfig.volumePct}%` : '· MUET'}
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                  {BUZZER_PATTERN_LABELS[buzzerConfig.pattern]} · {buzzerConfig.freqHz} Hz
+                  {ble.lastBuzzerAt ? ` · Dernier bip ${ble.lastBuzzerAt}` : ''}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={toggleBuzzerMute}
+                className="min-h-[32px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-[10.5px] font-bold text-slate-700 dark:text-slate-200"
+              >
+                {buzzerConfig.enabled ? 'Sourdine' : 'Activer'}
+              </button>
+              {ble.buzzerActive ? (
+                <button
+                  type="button"
+                  onClick={stopTimerBuzzer}
+                  className="flex min-h-[32px] items-center gap-1 rounded-lg bg-red-600 hover:bg-red-700 px-2.5 text-[10.5px] font-bold text-white"
+                >
+                  <Square className="h-3 w-3" />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={triggerTimerBuzzerTest}
+                  disabled={!buzzerConfig.enabled}
+                  className="flex min-h-[32px] items-center gap-1 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 px-2.5 text-[10.5px] font-bold text-white"
+                >
+                  <BellRing className="h-3 w-3" />
+                  <span>Bipper</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center justify-between border-t border-slate-200 dark:border-slate-800 pt-2 text-[10.5px] font-mono text-slate-600 dark:text-slate-300 tabular-nums">

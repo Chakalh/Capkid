@@ -1,9 +1,30 @@
 import { DEFAULT_BLE_UUIDS } from '../data/schoolHolidays';
-import type { BleUuidConfig, HapticSignatureConfig, TimerTelemetry } from '../types/capkid';
+import type {
+  BleUuidConfig,
+  BuzzerConfig,
+  BuzzerPattern,
+  HapticSignatureConfig,
+  TimerTelemetry,
+} from '../types/capkid';
 
 export type TimerControlCommand = 'START' | 'PAUSE' | 'RESET_ZERO';
+export type BuzzerCommandMode = 'CONFIG' | 'TEST' | 'STOP' | 'END_ALERT';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const BUZZER_PATTERN_CODE: Record<BuzzerPattern, number> = {
+  court: 1,
+  double: 2,
+  melodie: 3,
+  continu: 4,
+};
+
+export const BUZZER_PATTERN_LABELS: Record<BuzzerPattern, string> = {
+  court: 'Bip court',
+  double: 'Double bip',
+  melodie: 'Mélodie douce',
+  continu: 'Continu (3s)',
+};
 
 export const BleManagerService = {
   isValidUuid(uuid: string): boolean {
@@ -58,6 +79,102 @@ export const BleManagerService = {
     return `WRITE HAPTIC_TRIGGER (${uuids.hapticTrigger.slice(0, 8)}) -> DRV2605L #${config.drv2605EffectId} (${config.label})`;
   },
 
+  encodeBuzzerPayload(
+    config: BuzzerConfig,
+    mode: BuzzerCommandMode = 'CONFIG',
+  ): Uint8Array {
+    const modeCode = mode === 'CONFIG' ? 0 : mode === 'TEST' ? 1 : mode === 'END_ALERT' ? 2 : 3;
+    const clampedVol = Math.max(0, Math.min(100, Math.round(config.volumePct)));
+    const clampedFreq = Math.max(500, Math.min(6000, Math.round(config.freqHz)));
+    const buffer = new ArrayBuffer(6);
+    const view = new DataView(buffer);
+    view.setUint8(0, modeCode);
+    view.setUint8(1, config.enabled ? 1 : 0);
+    view.setUint8(2, clampedVol);
+    view.setUint8(3, BUZZER_PATTERN_CODE[config.pattern] ?? 2);
+    view.setUint16(4, clampedFreq, true);
+    return new Uint8Array(buffer);
+  },
+
+  formatBuzzerLog(
+    config: BuzzerConfig,
+    action: string,
+    uuids: BleUuidConfig = DEFAULT_BLE_UUIDS,
+  ): string {
+    const patternLabel = BUZZER_PATTERN_LABELS[config.pattern];
+    const status = config.enabled ? `${config.volumePct}% · ${patternLabel} · ${config.freqHz}Hz` : 'MUET';
+    return `WRITE BUZZER_CONTROL (${uuids.buzzerControl.slice(0, 8)}) -> ${action} [${status}]`;
+  },
+
+  playWebAudioBuzzerPreview(config: BuzzerConfig): number {
+    if (!config.enabled || config.volumePct <= 0) {
+      return 0;
+    }
+
+    const baseFreq = Math.max(500, Math.min(6000, config.freqHz));
+    const notes: Array<{ offsetMs: number; durationMs: number; freq: number }> =
+      config.pattern === 'court'
+        ? [{ offsetMs: 0, durationMs: 180, freq: baseFreq }]
+        : config.pattern === 'double'
+          ? [
+              { offsetMs: 0, durationMs: 150, freq: baseFreq },
+              { offsetMs: 240, durationMs: 180, freq: baseFreq },
+            ]
+          : config.pattern === 'melodie'
+            ? [
+                { offsetMs: 0, durationMs: 140, freq: Math.round(baseFreq * 0.85) },
+                { offsetMs: 170, durationMs: 140, freq: baseFreq },
+                { offsetMs: 340, durationMs: 240, freq: Math.round(baseFreq * 1.18) },
+              ]
+            : [{ offsetMs: 0, durationMs: 900, freq: baseFreq }];
+
+    const totalMs = Math.max(...notes.map((n) => n.offsetMs + n.durationMs));
+
+    if (typeof window === 'undefined') {
+      return totalMs;
+    }
+
+    const AudioCtx =
+      window.AudioContext ||
+      (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+
+    if (!AudioCtx) {
+      return totalMs;
+    }
+
+    try {
+      const ctx = new AudioCtx();
+      const gainLevel = Math.max(0.02, Math.min(0.28, (config.volumePct / 100) * 0.25));
+      const now = ctx.currentTime;
+
+      notes.forEach((n) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(n.freq, now + n.offsetMs / 1000);
+
+        const startSec = now + n.offsetMs / 1000;
+        const endSec = startSec + n.durationMs / 1000;
+        gain.gain.setValueAtTime(0.001, startSec);
+        gain.gain.exponentialRampToValueAtTime(gainLevel, startSec + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, endSec);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(startSec);
+        osc.stop(endSec + 0.02);
+      });
+
+      setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, totalMs + 150);
+    } catch {
+      // Ignore Web Audio autoplay blocks if triggered outside gesture
+    }
+
+    return totalMs;
+  },
+
   generateDartBleUuidsFile(uuids: BleUuidConfig): string {
     return `/// Aligné avec le firmware Seeed XIAO nRF52840 CapKid
 class CapKidBleUuids {
@@ -65,6 +182,7 @@ class CapKidBleUuids {
   static const String timerSetSeconds = '${uuids.timerSetSeconds}';
   static const String timerControl = '${uuids.timerControl}';
   static const String telemetry = '${uuids.telemetry}';
+  static const String buzzerControl = '${uuids.buzzerControl}';
 
   static const String braceletService = '${uuids.braceletService}';
   static const String hapticTrigger = '${uuids.hapticTrigger}';
@@ -80,6 +198,7 @@ class CapKidBleUuids {
 #define CAPKID_TIMER_SET_SECONDS_UUID  "${uuids.timerSetSeconds}"
 #define CAPKID_TIMER_CONTROL_UUID      "${uuids.timerControl}"
 #define CAPKID_TELEMETRY_UUID          "${uuids.telemetry}"
+#define CAPKID_BUZZER_CONTROL_UUID     "${uuids.buzzerControl}"
 #define CAPKID_BRACELET_SERVICE_UUID   "${uuids.braceletService}"
 #define CAPKID_HAPTIC_TRIGGER_UUID     "${uuids.hapticTrigger}"
 #define CAPKID_BUTTON_ACK_UUID         "${uuids.buttonAck}"

@@ -60,11 +60,22 @@ export interface FamilySettings {
   theme: ThemeMode;
 }
 
+export type BuzzerPattern = 'court' | 'double' | 'melodie' | 'continu';
+
+export interface BuzzerConfig {
+  enabled: boolean;
+  volumePct: number;
+  pattern: BuzzerPattern;
+  freqHz: number;
+  endOfTimerBeep: boolean;
+}
+
 export interface BleUuidConfig {
   timerService: string;
   timerSetSeconds: string;
   timerControl: string;
   telemetry: string;
+  buzzerControl: string;
   braceletService: string;
   hapticTrigger: string;
   buttonAck: string;
@@ -142,6 +153,8 @@ export interface BleDeviceState {
   lastHapticLabel: string;
   lastHapticEffectId: number | null;
   lastAckAt: string | null;
+  buzzerActive: boolean;
+  lastBuzzerAt: string | null;
 }
 
 export interface ChildInboxItem {
@@ -192,6 +205,7 @@ export interface CapKidPersistedData {
   kids: ChildAccount[];
   settings: FamilySettings;
   bleUuids: BleUuidConfig;
+  buzzerConfig: BuzzerConfig;
   vibConfigs: Record<HapticSignatureId, HapticSignatureConfig>;
   events: CalendarEvent[];
   routines: Record<RoutinePeriod, RoutineStep[]>;

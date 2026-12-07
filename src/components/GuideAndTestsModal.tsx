@@ -240,6 +240,11 @@ src/
                     <td className="px-3 py-2 font-sans">Capteur INA219 (V, mA) &amp; zéro optique ITR8102</td>
                   </tr>
                   <tr>
+                    <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">BUZZER_CONTROL</td>
+                    <td className="px-3 py-2 text-slate-500">{bleUuids.buzzerControl}</td>
+                    <td className="px-3 py-2 font-sans">Buzzer piézo (volume %, motif, fréquence Hz, TEST/STOP)</td>
+                  </tr>
+                  <tr>
                     <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">HAPTIC_TRIGGER</td>
                     <td className="px-3 py-2 text-slate-500">{bleUuids.hapticTrigger}</td>
                     <td className="px-3 py-2 font-sans">ID d’effet DRV2605L (14, 24, 47, 58)</td>

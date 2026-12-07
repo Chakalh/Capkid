@@ -6,6 +6,7 @@ import {
   onSnapshot,
   query,
   setDoc,
+  updateDoc,
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -17,6 +18,7 @@ import type {
   RoutinePeriod,
   RoutineStep,
 } from '../types/capkid';
+import { buildPersonalFamilyId } from './FirebaseAuthService';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 export interface CloudSyncCallbacks {
@@ -30,21 +32,47 @@ export interface CloudSyncCallbacks {
 export class FirestoreSyncManager {
   private unsubs: Unsubscribe[] = [];
   private activeFamilyId: string | null = null;
+  private authorizedUids: string[] = [];
+  private knownEventIds = new Set<string>();
+  private knownRoutineIds = new Set<string>();
+  private knownInboxIds = new Set<string>();
+
+  resolveFamilyId(familyId: string, uid: string): string {
+    const clean = familyId.trim().replace(/[^a-zA-Z0-9_-]/g, '-');
+    if (!clean || clean === 'famille-capkid-demo') {
+      return buildPersonalFamilyId(uid);
+    }
+    return clean.slice(0, 128);
+  }
+
+  private getEffectiveAuthorizedUids(uid: string): string[] {
+    if (this.authorizedUids.length === 0) return [uid];
+    if (this.authorizedUids.includes(uid)) return this.authorizedUids.slice(0, 4);
+    return [...this.authorizedUids, uid].slice(0, 4);
+  }
 
   async ensureFamilyWorkspace(
     familyId: string,
     data: CapKidPersistedData,
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; resolvedFamilyId: string }> {
     const user = auth.currentUser;
-    if (!user || !user.emailVerified) return false;
+    if (!user || !user.emailVerified) {
+      return { ok: false, resolvedFamilyId: familyId };
+    }
 
-    const cleanFamilyId = familyId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const famRef = doc(db, 'families', cleanFamilyId);
     const famPath = `families/${cleanFamilyId}`;
 
+    let snap;
     try {
-      const snap = await getDoc(famRef);
-      if (!snap.exists()) {
+      snap = await getDoc(famRef);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, famPath);
+    }
+
+    if (!snap.exists()) {
+      try {
         await setDoc(famRef, {
           familyId: cleanFamilyId,
           ownerUid: user.uid,
@@ -55,25 +83,17 @@ export class FirestoreSyncManager {
           watchPrivacy: data.settings.watchPrivacy,
           updatedAt: new Date().toISOString(),
         });
-        await this.pushAllLocalData(cleanFamilyId, data);
-      } else {
-        const existing = snap.data() as { authorizedUids?: string[]; ownerUid?: string };
-        const currentUids = existing.authorizedUids ?? [];
-        if (!currentUids.includes(user.uid) && currentUids.length < 4) {
-          await setDoc(
-            famRef,
-            {
-              authorizedUids: [...currentUids, user.uid],
-              updatedAt: new Date().toISOString(),
-            },
-            { merge: true },
-          );
-        }
+        this.authorizedUids = [user.uid];
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, famPath);
       }
-      return true;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, famPath);
+      await this.pushAllLocalData(cleanFamilyId, data);
+    } else {
+      const existing = snap.data() as { authorizedUids?: string[] };
+      this.authorizedUids = existing.authorizedUids?.length ? existing.authorizedUids : [user.uid];
     }
+
+    return { ok: true, resolvedFamilyId: cleanFamilyId };
   }
 
   subscribe(familyId: string, callbacks: CloudSyncCallbacks): void {
@@ -81,7 +101,7 @@ export class FirestoreSyncManager {
     const user = auth.currentUser;
     if (!user) return;
 
-    const cleanFamilyId = familyId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     this.activeFamilyId = cleanFamilyId;
 
     const famPath = `families/${cleanFamilyId}`;
@@ -90,8 +110,12 @@ export class FirestoreSyncManager {
         doc(db, 'families', cleanFamilyId),
         (snap) => {
           if (!snap.exists()) return;
-          const d = snap.data() as Partial<FamilySettings>;
+          const d = snap.data() as Partial<FamilySettings> & { authorizedUids?: string[] };
+          if (d.authorizedUids?.length) {
+            this.authorizedUids = d.authorizedUids;
+          }
           callbacks.onSettingsUpdate({
+            familyId: cleanFamilyId,
             familyMode: d.familyMode,
             custodyParent: d.custodyParent,
             schoolZone: d.schoolZone,
@@ -107,6 +131,7 @@ export class FirestoreSyncManager {
       onSnapshot(
         query(collection(db, 'families', cleanFamilyId, 'events'), where('authorizedUids', 'array-contains', user.uid)),
         (snap) => {
+          this.knownEventIds = new Set(snap.docs.map((d) => d.id));
           const items = snap.docs.map((d) => {
             const raw = d.data() as CalendarEvent;
             return {
@@ -133,6 +158,7 @@ export class FirestoreSyncManager {
       onSnapshot(
         query(collection(db, 'families', cleanFamilyId, 'routines'), where('authorizedUids', 'array-contains', user.uid)),
         (snap) => {
+          this.knownRoutineIds = new Set(snap.docs.map((d) => d.id));
           const steps = snap.docs.map((d) => d.data() as RoutineStep);
           if (steps.length > 0) {
             const grouped: Record<RoutinePeriod, RoutineStep[]> = {
@@ -158,6 +184,7 @@ export class FirestoreSyncManager {
       onSnapshot(
         query(collection(db, 'families', cleanFamilyId, 'inbox'), where('authorizedUids', 'array-contains', user.uid)),
         (snap) => {
+          this.knownInboxIds = new Set(snap.docs.map((d) => d.id));
           const items = snap.docs.map((d) => d.data() as ChildInboxItem);
           if (items.length > 0) {
             callbacks.onInboxUpdate(items);
@@ -174,12 +201,16 @@ export class FirestoreSyncManager {
     this.unsubs.forEach((u) => u());
     this.unsubs = [];
     this.activeFamilyId = null;
+    this.authorizedUids = [];
+    this.knownEventIds.clear();
+    this.knownRoutineIds.clear();
+    this.knownInboxIds.clear();
   }
 
   async pushAllLocalData(familyId: string, data: CapKidPersistedData): Promise<void> {
     const user = auth.currentUser;
     if (!user || !user.emailVerified) return;
-    const cleanFamilyId = familyId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
 
     const tasks: Promise<void>[] = [];
     data.events.forEach((ev) => {
@@ -198,21 +229,17 @@ export class FirestoreSyncManager {
 
   async updateSettings(familyId: string, settings: FamilySettings): Promise<void> {
     const user = auth.currentUser;
-    if (!user || !user.emailVerified) return;
-    const cleanFamilyId = familyId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    if (!user || !user.emailVerified || !this.activeFamilyId) return;
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}`;
     try {
-      await setDoc(
-        doc(db, 'families', cleanFamilyId),
-        {
-          familyMode: settings.familyMode,
-          custodyParent: settings.custodyParent,
-          schoolZone: settings.schoolZone,
-          watchPrivacy: settings.watchPrivacy,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true },
-      );
+      await updateDoc(doc(db, 'families', cleanFamilyId), {
+        familyMode: settings.familyMode,
+        custodyParent: settings.custodyParent,
+        schoolZone: settings.schoolZone,
+        watchPrivacy: settings.watchPrivacy,
+        updatedAt: new Date().toISOString(),
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
@@ -221,23 +248,32 @@ export class FirestoreSyncManager {
   async upsertEvent(familyId: string, ev: CalendarEvent): Promise<void> {
     const user = auth.currentUser;
     if (!user || !user.emailVerified) return;
-    const cleanFamilyId = familyId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/events/${ev.id}`;
+    const docRef = doc(db, 'families', cleanFamilyId, 'events', ev.id);
+    const authorizedUids = this.getEffectiveAuthorizedUids(user.uid);
     try {
-      await setDoc(
-        doc(db, 'families', cleanFamilyId, 'events', ev.id),
-        {
+      if (this.knownEventIds.has(ev.id)) {
+        await updateDoc(docRef, {
+          title: ev.title.slice(0, 120),
+          date: ev.date.slice(0, 20),
+          time: ev.time.slice(0, 10),
+          vibSignature: ev.vibSignature,
+          authorizedUids,
+        });
+      } else {
+        await setDoc(docRef, {
           id: ev.id,
           ownerUid: user.uid,
-          authorizedUids: [user.uid],
+          authorizedUids,
           title: ev.title.slice(0, 120),
           date: ev.date.slice(0, 20),
           time: ev.time.slice(0, 10),
           vibSignature: ev.vibSignature,
           createdBy: (ev.createdBy || 'Parent').slice(0, 40),
-        },
-        { merge: true },
-      );
+        });
+        this.knownEventIds.add(ev.id);
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
     }
@@ -246,10 +282,11 @@ export class FirestoreSyncManager {
   async removeEvent(familyId: string, eventId: string): Promise<void> {
     const user = auth.currentUser;
     if (!user || !user.emailVerified) return;
-    const cleanFamilyId = familyId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/events/${eventId}`;
     try {
       await deleteDoc(doc(db, 'families', cleanFamilyId, 'events', eventId));
+      this.knownEventIds.delete(eventId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, path);
     }
@@ -258,24 +295,35 @@ export class FirestoreSyncManager {
   async upsertRoutineStep(familyId: string, step: RoutineStep): Promise<void> {
     const user = auth.currentUser;
     if (!user || !user.emailVerified) return;
-    const cleanFamilyId = familyId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/routines/${step.id}`;
+    const docRef = doc(db, 'families', cleanFamilyId, 'routines', step.id);
+    const authorizedUids = this.getEffectiveAuthorizedUids(user.uid);
     try {
-      await setDoc(
-        doc(db, 'families', cleanFamilyId, 'routines', step.id),
-        {
-          id: step.id,
-          ownerUid: user.uid,
-          authorizedUids: [user.uid],
+      if (this.knownRoutineIds.has(step.id)) {
+        await updateDoc(docRef, {
           period: step.period,
           title: step.title.slice(0, 120),
           targetTime: step.targetTime.slice(0, 10),
           durationMinutes: Math.max(1, Math.min(180, Math.round(step.durationMinutes))),
           done: step.done,
           order: Math.max(0, Math.min(200, Math.round(step.order))),
-        },
-        { merge: true },
-      );
+          authorizedUids,
+        });
+      } else {
+        await setDoc(docRef, {
+          id: step.id,
+          ownerUid: user.uid,
+          authorizedUids,
+          period: step.period,
+          title: step.title.slice(0, 120),
+          targetTime: step.targetTime.slice(0, 10),
+          durationMinutes: Math.max(1, Math.min(180, Math.round(step.durationMinutes))),
+          done: step.done,
+          order: Math.max(0, Math.min(200, Math.round(step.order))),
+        });
+        this.knownRoutineIds.add(step.id);
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
     }
@@ -284,10 +332,11 @@ export class FirestoreSyncManager {
   async removeRoutineStep(familyId: string, stepId: string): Promise<void> {
     const user = auth.currentUser;
     if (!user || !user.emailVerified) return;
-    const cleanFamilyId = familyId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/routines/${stepId}`;
     try {
       await deleteDoc(doc(db, 'families', cleanFamilyId, 'routines', stepId));
+      this.knownRoutineIds.delete(stepId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, path);
     }
@@ -296,22 +345,31 @@ export class FirestoreSyncManager {
   async upsertInboxItem(familyId: string, item: ChildInboxItem): Promise<void> {
     const user = auth.currentUser;
     if (!user || !user.emailVerified) return;
-    const cleanFamilyId = familyId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/inbox/${item.id}`;
+    const docRef = doc(db, 'families', cleanFamilyId, 'inbox', item.id);
+    const authorizedUids = this.getEffectiveAuthorizedUids(user.uid);
     try {
-      const payload: Record<string, unknown> = {
-        id: item.id,
-        ownerUid: user.uid,
-        authorizedUids: [user.uid],
-        type: item.type,
-        text: item.text.slice(0, 500),
-        timestamp: item.timestamp.slice(0, 20),
-        read: item.read,
-      };
-      if (item.fileName) payload.fileName = item.fileName.slice(0, 160);
-      if (item.fileSize) payload.fileSize = item.fileSize.slice(0, 32);
+      if (this.knownInboxIds.has(item.id)) {
+        await updateDoc(docRef, {
+          read: item.read,
+        });
+      } else {
+        const payload: Record<string, unknown> = {
+          id: item.id,
+          ownerUid: user.uid,
+          authorizedUids,
+          type: item.type,
+          text: item.text.slice(0, 500),
+          timestamp: item.timestamp.slice(0, 20),
+          read: item.read,
+        };
+        if (item.fileName) payload.fileName = item.fileName.slice(0, 160);
+        if (item.fileSize) payload.fileSize = item.fileSize.slice(0, 32);
 
-      await setDoc(doc(db, 'families', cleanFamilyId, 'inbox', item.id), payload, { merge: true });
+        await setDoc(docRef, payload);
+        this.knownInboxIds.add(item.id);
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
     }

@@ -102,6 +102,10 @@ export const ParentSettingsTab: React.FC = () => {
   const [uuidDrafts, setUuidDrafts] = useState<BleUuidConfig>(bleUuids);
   const [familyIdDraft, setFamilyIdDraft] = useState(settings.familyId);
 
+  useEffect(() => {
+    setFamilyIdDraft(settings.familyId);
+  }, [settings.familyId]);
+
   const [newKidName, setNewKidName] = useState('');
   const [newKidPin, setNewKidPin] = useState('');
   const [newKidAvatar, setNewKidAvatar] = useState('🧒');
@@ -506,6 +510,7 @@ export const ParentSettingsTab: React.FC = () => {
                   { key: 'timerSetSeconds', label: 'TIMER_SET_SECONDS' },
                   { key: 'timerControl', label: 'TIMER_CONTROL' },
                   { key: 'telemetry', label: 'TELEMETRY (INA219)' },
+                  { key: 'buzzerControl', label: 'BUZZER_CONTROL (Piézo)' },
                   { key: 'braceletService', label: 'Service Bracelet' },
                   { key: 'hapticTrigger', label: 'HAPTIC_TRIGGER' },
                   { key: 'buttonAck', label: 'BUTTON_ACK (KRS0611)' },

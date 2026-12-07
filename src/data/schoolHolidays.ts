@@ -5,6 +5,7 @@ export const DEFAULT_BLE_UUIDS: BleUuidConfig = {
   timerSetSeconds: '6e400002-b5a3-f393-e0a9-e50e24dcca9e',
   timerControl: '6e400003-b5a3-f393-e0a9-e50e24dcca9e',
   telemetry: '6e400004-b5a3-f393-e0a9-e50e24dcca9e',
+  buzzerControl: '6e400005-b5a3-f393-e0a9-e50e24dcca9e',
   braceletService: '6e400101-b5a3-f393-e0a9-e50e24dcca9e',
   hapticTrigger: '6e400102-b5a3-f393-e0a9-e50e24dcca9e',
   buttonAck: '6e400103-b5a3-f393-e0a9-e50e24dcca9e',
@@ -111,6 +112,13 @@ export function createInitialCapKidData(): CapKidPersistedData {
       theme: 'light',
     },
     bleUuids: { ...DEFAULT_BLE_UUIDS },
+    buzzerConfig: {
+      enabled: true,
+      volumePct: 75,
+      pattern: 'double',
+      freqHz: 2700,
+      endOfTimerBeep: true,
+    },
     vibConfigs: {
       transition_douce: {
         id: 'transition_douce',

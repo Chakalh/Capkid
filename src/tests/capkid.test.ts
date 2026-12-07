@@ -100,10 +100,14 @@ test('BleManagerService encodes GATT timer seconds, validates & exports UUIDs, a
   assert.equal(homingTelemetry.opticalZeroReached, true);
 
   assert.equal(BleManagerService.isValidUuid(DEFAULT_BLE_UUIDS.timerSetSeconds), true);
+  assert.equal(BleManagerService.isValidUuid(DEFAULT_BLE_UUIDS.buzzerControl), true);
   assert.equal(BleManagerService.isValidUuid('invalid-uuid'), false);
   const dartCode = BleManagerService.generateDartBleUuidsFile(DEFAULT_BLE_UUIDS);
   assert.ok(dartCode.includes('class CapKidBleUuids'));
   assert.ok(dartCode.includes(DEFAULT_BLE_UUIDS.timerService));
+  assert.ok(dartCode.includes(DEFAULT_BLE_UUIDS.buzzerControl));
+  const firmwareHeader = BleManagerService.generateFirmwareHeaderFile(DEFAULT_BLE_UUIDS);
+  assert.ok(firmwareHeader.includes('CAPKID_BUZZER_CONTROL_UUID'));
 });
 
 test('WatchNotificationService builds privacy-filtered payloads and Garmin/Fitbit SDK envelopes', () => {
@@ -179,4 +183,46 @@ test('AuthService requires OAuth on first install and rejects biometric unlock w
   );
   assert.equal(res.success, false);
   assert.ok(res.reason?.includes('non reliée'));
+});
+
+test('BleManagerService encodes timer buzzer GATT frame and computes pattern durations', () => {
+  const data = createInitialCapKidData();
+  assert.equal(data.buzzerConfig.enabled, true);
+  assert.equal(data.buzzerConfig.endOfTimerBeep, true);
+  assert.equal(data.buzzerConfig.pattern, 'double');
+
+  const frame = BleManagerService.encodeBuzzerPayload(
+    {
+      enabled: true,
+      volumePct: 80,
+      pattern: 'melodie',
+      freqHz: 2700,
+      endOfTimerBeep: true,
+    },
+    'TEST',
+  );
+  assert.equal(frame.length, 6);
+  assert.equal(frame[0], 1); // TEST
+  assert.equal(frame[1], 1); // enabled
+  assert.equal(frame[2], 80); // volumePct
+  assert.equal(frame[3], 3); // melodie
+  assert.equal(new DataView(frame.buffer).getUint16(4, true), 2700);
+
+  const stopFrame = BleManagerService.encodeBuzzerPayload(data.buzzerConfig, 'STOP');
+  assert.equal(stopFrame[0], 3); // STOP
+
+  assert.equal(
+    BleManagerService.playWebAudioBuzzerPreview({ ...data.buzzerConfig, enabled: false }),
+    0,
+  );
+  assert.ok(BleManagerService.playWebAudioBuzzerPreview(data.buzzerConfig) > 0);
+});
+
+test('AuthService generates unique Firestore-safe personal family IDs instead of colliding on demo ID', () => {
+  const famA = AuthService.buildPersonalFamilyId('7vNn2aXdx8fvkcrfuoZiTAxRf432');
+  const famB = AuthService.buildPersonalFamilyId('9xKm3bYey9gwlgsgvpAjUBySg543');
+
+  assert.match(famA, /^[a-zA-Z0-9_-]+$/);
+  assert.notEqual(famA, 'famille-capkid-demo');
+  assert.notEqual(famA, famB);
 });

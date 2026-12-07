@@ -12,6 +12,7 @@ import { getDefaultSdkForPlatform, WatchNotificationService } from '../services/
 import type {
   BleDeviceState,
   BleUuidConfig,
+  BuzzerConfig,
   CalendarEvent,
   CapKidPersistedData,
   ChildAccount,
@@ -142,6 +143,10 @@ interface CapKidStore extends CapKidPersistedData {
   toggleTimerRunning: () => void;
   resetTimerZero: () => void;
   tickTimerSecond: () => void;
+  updateBuzzerConfig: (patch: Partial<BuzzerConfig>) => void;
+  toggleBuzzerMute: () => void;
+  triggerTimerBuzzerTest: () => void;
+  stopTimerBuzzer: () => void;
   triggerHapticTest: (signatureId?: HapticSignatureId) => void;
   simulateBraceletAck: () => void;
   attemptWebBluetoothPair: () => Promise<void>;
@@ -161,6 +166,7 @@ applyThemeToDom(initialPersisted.settings.theme);
 
 let toastTimeout: ReturnType<typeof setTimeout> | null = null;
 let pushTimeout: ReturnType<typeof setTimeout> | null = null;
+let buzzerTimeout: ReturnType<typeof setTimeout> | null = null;
 
 function pickPersisted(state: CapKidStore): CapKidPersistedData {
   return {
@@ -168,6 +174,7 @@ function pickPersisted(state: CapKidStore): CapKidPersistedData {
     kids: state.kids,
     settings: state.settings,
     bleUuids: state.bleUuids,
+    buzzerConfig: state.buzzerConfig,
     vibConfigs: state.vibConfigs,
     events: state.events,
     routines: state.routines,
@@ -281,6 +288,8 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       lastHapticLabel: 'Aucune vibration active',
       lastHapticEffectId: null,
       lastAckAt: null,
+      buzzerActive: false,
+      lastBuzzerAt: null,
     },
 
     hwLogs: [
@@ -428,6 +437,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
 
         set((s) => ({
           parents: { ...s.parents, [id]: updatedParent },
+          settings: { ...s.settings, familyId: result.familyId },
           activeProfileId: id,
           pendingProfileId: id,
           authStep: 'biometric_setup',
@@ -489,6 +499,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
 
         set((s) => ({
           parents: { ...s.parents, [id]: unlockedParent },
+          settings: { ...s.settings, familyId: result.familyId },
           activeProfileId: id,
           authStep: 'active',
           parentTab: 'agenda',
@@ -767,15 +778,22 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       const state = get();
       set({ cloudSyncStatus: 'syncing' });
       try {
-        const ok = await firestoreSync.ensureFamilyWorkspace(state.settings.familyId, pickPersisted(state));
-        if (ok) {
-          attachCloudListeners(state.settings.familyId);
+        const res = await firestoreSync.ensureFamilyWorkspace(state.settings.familyId, pickPersisted(state));
+        if (res.ok) {
+          if (res.resolvedFamilyId !== get().settings.familyId) {
+            set((s) => ({
+              settings: { ...s.settings, familyId: res.resolvedFamilyId },
+            }));
+            persistAndSync(get());
+          }
+          attachCloudListeners(res.resolvedFamilyId);
           set({ cloudSyncStatus: 'synced' });
         } else {
           set({ cloudSyncStatus: 'offline' });
         }
       } catch {
         set({ cloudSyncStatus: 'offline' });
+        get().showToast('Synchronisation cloud impossible sur cet identifiant famille');
       }
     },
 
@@ -1353,6 +1371,12 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       const next = s.ble.timerSeconds - 1;
       if (next === 0) {
         const finConfig = s.vibConfigs.fin_decompte;
+        const shouldBuzz = s.buzzerConfig.enabled && s.buzzerConfig.endOfTimerBeep;
+        const now = new Date().toTimeString().slice(0, 8);
+        const durationMs = shouldBuzz
+          ? BleManagerService.playWebAudioBuzzerPreview(s.buzzerConfig)
+          : 0;
+
         set((curr) => ({
           ble: {
             ...curr.ble,
@@ -1361,13 +1385,33 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
             telemetry: BleManagerService.computeSimulatedTelemetry(0, false, true),
             lastHapticLabel: finConfig.label,
             lastHapticEffectId: finConfig.drv2605EffectId,
+            buzzerActive: shouldBuzz,
+            lastBuzzerAt: shouldBuzz ? now : curr.ble.lastBuzzerAt,
           },
           hwLogs: [
             makeLog('BLE-TIMER', 'Décompte terminé — Zéro optique ITR8102 atteint'),
+            ...(shouldBuzz
+              ? [
+                  makeLog(
+                    'BLE-TIMER',
+                    BleManagerService.formatBuzzerLog(s.buzzerConfig, 'BUZZ_END_ALERT', curr.bleUuids),
+                  ),
+                ]
+              : []),
             makeLog('BLE-BRACELET', BleManagerService.formatHapticLog(finConfig, curr.bleUuids)),
             ...curr.hwLogs,
           ].slice(0, 60),
         }));
+
+        if (shouldBuzz) {
+          if (buzzerTimeout) clearTimeout(buzzerTimeout);
+          buzzerTimeout = setTimeout(() => {
+            set((curr) => ({
+              ble: { ...curr.ble, buzzerActive: false },
+            }));
+          }, Math.max(900, durationMs + 150));
+        }
+
         get().triggerNotification('Fin du minuteur CapKid', 'Le temps imparti est écoulé.');
       } else {
         set((curr) => ({
@@ -1378,6 +1422,91 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
           },
         }));
       }
+    },
+
+    updateBuzzerConfig: (patch) => {
+      const curr = get().buzzerConfig;
+      const next: BuzzerConfig = {
+        ...curr,
+        ...patch,
+        volumePct: Math.max(0, Math.min(100, Math.round(patch.volumePct ?? curr.volumePct))),
+        freqHz: Math.max(500, Math.min(6000, Math.round(patch.freqHz ?? curr.freqHz))),
+      };
+      set((s) => ({
+        buzzerConfig: next,
+        ble: {
+          ...s.ble,
+          buzzerActive: next.enabled ? s.ble.buzzerActive : false,
+        },
+        hwLogs: [
+          makeLog(
+            'BLE-TIMER',
+            BleManagerService.formatBuzzerLog(next, 'CONFIG', s.bleUuids),
+          ),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      persistAndSync(get());
+    },
+
+    toggleBuzzerMute: () => {
+      const nextEnabled = !get().buzzerConfig.enabled;
+      get().updateBuzzerConfig({ enabled: nextEnabled });
+      get().showToast(
+        nextEnabled
+          ? `Buzzer minuteur activé (${get().buzzerConfig.volumePct}%)`
+          : 'Buzzer minuteur mis en sourdine',
+      );
+    },
+
+    triggerTimerBuzzerTest: () => {
+      const state = get();
+      if (!state.buzzerConfig.enabled) {
+        get().showToast('Buzzer en sourdine — réactivez-le pour tester');
+        return;
+      }
+      const durationMs = BleManagerService.playWebAudioBuzzerPreview(state.buzzerConfig);
+      const now = new Date().toTimeString().slice(0, 8);
+      set((s) => ({
+        ble: {
+          ...s.ble,
+          buzzerActive: true,
+          lastBuzzerAt: now,
+        },
+        hwLogs: [
+          makeLog(
+            'BLE-TIMER',
+            BleManagerService.formatBuzzerLog(state.buzzerConfig, 'BUZZ_TEST', state.bleUuids),
+          ),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      if (buzzerTimeout) clearTimeout(buzzerTimeout);
+      buzzerTimeout = setTimeout(() => {
+        set((s) => ({
+          ble: { ...s.ble, buzzerActive: false },
+        }));
+      }, Math.max(700, durationMs + 150));
+      get().showToast(`Buzzer testé (${state.buzzerConfig.volumePct}% · ${state.buzzerConfig.freqHz} Hz)`);
+    },
+
+    stopTimerBuzzer: () => {
+      if (buzzerTimeout) {
+        clearTimeout(buzzerTimeout);
+        buzzerTimeout = null;
+      }
+      const state = get();
+      set((s) => ({
+        ble: { ...s.ble, buzzerActive: false },
+        hwLogs: [
+          makeLog(
+            'BLE-TIMER',
+            BleManagerService.formatBuzzerLog(state.buzzerConfig, 'BUZZ_STOP', state.bleUuids),
+          ),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      get().showToast('Buzzer arrêté');
     },
 
     triggerHapticTest: (signatureId = 'rappel_rdv') => {
@@ -1456,6 +1585,8 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
           lastHapticLabel: 'Aucune vibration active',
           lastHapticEffectId: null,
           lastAckAt: null,
+          buzzerActive: false,
+          lastBuzzerAt: null,
         },
         hwLogs: [makeLog('SYNC', 'Données CapKid réinitialisées')],
       });

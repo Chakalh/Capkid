@@ -20,6 +20,11 @@ export const AuthService = {
     return !parents[profileId].firstLoginDone;
   },
 
+  buildPersonalFamilyId(uid: string): string {
+    const cleanUid = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) || 'parent';
+    return `famille-${cleanUid}`;
+  },
+
   validatePinFormat(pin: string): boolean {
     return /^\d{4}$/.test(pin.trim());
   },

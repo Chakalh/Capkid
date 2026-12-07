@@ -1,14 +1,21 @@
 import React from 'react';
-import { Check, FileText, Pause, Play, RotateCcw, Vibrate } from 'lucide-react';
+import { BellRing, Check, FileText, Pause, Play, RotateCcw, Square, Vibrate, Volume2, VolumeX } from 'lucide-react';
 import { GraphicalTimerDial } from '../../components/GraphicalTimerDial';
+import { BUZZER_PATTERN_LABELS } from '../../services/BleManagerService';
 import { useCapKidStore } from '../../store/useCapKidStore';
+import type { BuzzerPattern } from '../../types/capkid';
 
 export const ParentDirectTab: React.FC = () => {
   const ble = useCapKidStore((s) => s.ble);
+  const buzzerConfig = useCapKidStore((s) => s.buzzerConfig);
   const inbox = useCapKidStore((s) => s.inbox);
   const setTimerSeconds = useCapKidStore((s) => s.setTimerSeconds);
   const toggleTimerRunning = useCapKidStore((s) => s.toggleTimerRunning);
   const resetTimerZero = useCapKidStore((s) => s.resetTimerZero);
+  const updateBuzzerConfig = useCapKidStore((s) => s.updateBuzzerConfig);
+  const toggleBuzzerMute = useCapKidStore((s) => s.toggleBuzzerMute);
+  const triggerTimerBuzzerTest = useCapKidStore((s) => s.triggerTimerBuzzerTest);
+  const stopTimerBuzzer = useCapKidStore((s) => s.stopTimerBuzzer);
   const triggerHapticTest = useCapKidStore((s) => s.triggerHapticTest);
   const markInboxItemRead = useCapKidStore((s) => s.markInboxItemRead);
 
@@ -84,6 +91,138 @@ export const ParentDirectTab: React.FC = () => {
           >
             <RotateCcw className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* Timer Buzzer Control Panel */}
+        <div className="mt-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {buzzerConfig.enabled ? (
+                <Volume2
+                  className={`h-4 w-4 shrink-0 ${
+                    ble.buzzerActive
+                      ? 'text-orange-600 dark:text-orange-400 animate-pulse'
+                      : 'text-teal-700 dark:text-teal-400'
+                  }`}
+                />
+              ) : (
+                <VolumeX className="h-4 w-4 shrink-0 text-slate-400" />
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                  Buzzer du Minuteur
+                </div>
+                <div className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {ble.buzzerActive
+                    ? 'Sonnerie en cours...'
+                    : buzzerConfig.enabled
+                      ? `${buzzerConfig.volumePct}% · ${BUZZER_PATTERN_LABELS[buzzerConfig.pattern]} · ${buzzerConfig.freqHz} Hz`
+                      : 'Sourdine activée'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={toggleBuzzerMute}
+                className={`min-h-[34px] rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+                  buzzerConfig.enabled
+                    ? 'bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {buzzerConfig.enabled ? 'Actif' : 'Muet'}
+              </button>
+              {ble.buzzerActive ? (
+                <button
+                  type="button"
+                  onClick={stopTimerBuzzer}
+                  className="flex min-h-[34px] items-center gap-1 rounded-lg bg-red-600 hover:bg-red-700 px-2.5 text-[11px] font-bold text-white"
+                >
+                  <Square className="h-3 w-3" />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={triggerTimerBuzzerTest}
+                  disabled={!buzzerConfig.enabled}
+                  className="flex min-h-[34px] items-center gap-1 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 px-2.5 text-[11px] font-bold text-white"
+                >
+                  <BellRing className="h-3 w-3" />
+                  <span>Bipper</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
+              <span>Volume buzzer</span>
+              <span className="font-mono tabular-nums">{buzzerConfig.volumePct}%</span>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              step={5}
+              value={buzzerConfig.volumePct}
+              disabled={!buzzerConfig.enabled}
+              onChange={(e) => updateBuzzerConfig({ volumePct: Number(e.target.value) })}
+              aria-label="Volume du buzzer"
+              className="w-full accent-orange-600 cursor-pointer disabled:opacity-50"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="space-y-1">
+              <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                Sonnerie
+              </label>
+              <select
+                value={buzzerConfig.pattern}
+                disabled={!buzzerConfig.enabled}
+                onChange={(e) => updateBuzzerConfig({ pattern: e.target.value as BuzzerPattern })}
+                className="w-full min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-[11px] font-semibold text-slate-900 dark:text-slate-100 disabled:opacity-50"
+              >
+                {(Object.keys(BUZZER_PATTERN_LABELS) as BuzzerPattern[]).map((key) => (
+                  <option key={key} value={key}>
+                    {BUZZER_PATTERN_LABELS[key]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                Fréquence piézo
+              </label>
+              <select
+                value={buzzerConfig.freqHz}
+                disabled={!buzzerConfig.enabled}
+                onChange={(e) => updateBuzzerConfig({ freqHz: Number(e.target.value) })}
+                className="w-full min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 font-mono text-[11px] font-semibold text-slate-900 dark:text-slate-100 disabled:opacity-50"
+              >
+                <option value={2000}>2000 Hz (Doux)</option>
+                <option value={2700}>2700 Hz (Standard)</option>
+                <option value={3400}>3400 Hz (Aigu)</option>
+              </select>
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between gap-2 pt-0.5 cursor-pointer">
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              Bipper automatiquement en fin de décompte
+            </span>
+            <input
+              type="checkbox"
+              checked={buzzerConfig.endOfTimerBeep}
+              disabled={!buzzerConfig.enabled}
+              onChange={(e) => updateBuzzerConfig({ endOfTimerBeep: e.target.checked })}
+              className="h-4 w-4 rounded accent-teal-700"
+            />
+          </label>
         </div>
       </div>
 

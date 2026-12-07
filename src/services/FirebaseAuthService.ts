@@ -5,8 +5,9 @@ import {
   signOut,
   type UserCredential,
 } from 'firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import type { OAuthProvider, ParentRole } from '../types/capkid';
+import { AuthService } from './AuthService';
 import { auth, db, firebaseProjectId, handleFirestoreError, OperationType } from './firebase';
 
 export interface FederatedAuthResult {
@@ -14,6 +15,11 @@ export interface FederatedAuthResult {
   email: string;
   displayName: string;
   provider: OAuthProvider;
+  familyId: string;
+}
+
+export function buildPersonalFamilyId(uid: string): string {
+  return AuthService.buildPersonalFamilyId(uid);
 }
 
 function mapFirebaseAuthError(error: unknown, provider: OAuthProvider): string {
@@ -48,24 +54,43 @@ async function persistParentLinkInFirestore(
   credential: UserCredential,
   role: ParentRole,
   providerId: 'google.com' | 'apple.com',
-  familyId: string,
+  requestedFamilyId: string,
 ): Promise<FederatedAuthResult> {
   const user = credential.user;
   const email = user.email || `${user.uid}@privaterelay.appleid.com`;
   const displayName = user.displayName || (role === 'maman' ? 'Maman' : 'Papa');
   const docPath = `users/${user.uid}`;
-  const cleanFamilyId = familyId.replace(/[^a-zA-Z0-9_-]/g, '-') || user.uid;
+  const userDocRef = doc(db, 'users', user.uid);
+
+  let existingRemoteFamilyId: string | undefined;
+  try {
+    const existingSnap = await getDoc(userDocRef);
+    if (existingSnap.exists()) {
+      const data = existingSnap.data() as { familyId?: string };
+      if (data.familyId && data.familyId !== 'famille-capkid-demo') {
+        existingRemoteFamilyId = data.familyId;
+      }
+    }
+  } catch {
+    // Ignore read check and fall back to deterministic personal familyId
+  }
+
+  const sanitizedRequested = requestedFamilyId.trim().replace(/[^a-zA-Z0-9_-]/g, '-');
+  const cleanFamilyId =
+    sanitizedRequested && sanitizedRequested !== 'famille-capkid-demo'
+      ? sanitizedRequested.slice(0, 128)
+      : existingRemoteFamilyId || buildPersonalFamilyId(user.uid);
 
   try {
     await setDoc(
-      doc(db, 'users', user.uid),
+      userDocRef,
       {
         uid: user.uid,
         role,
         provider: providerId,
         displayName: displayName.slice(0, 80),
         email: email.slice(0, 160),
-        familyId: cleanFamilyId.slice(0, 128),
+        familyId: cleanFamilyId,
         linkedAt: new Date().toISOString(),
       },
       { merge: true },
@@ -81,6 +106,7 @@ async function persistParentLinkInFirestore(
     email,
     displayName,
     provider: providerId === 'google.com' ? 'Google' : 'Apple',
+    familyId: cleanFamilyId,
   };
 }
 

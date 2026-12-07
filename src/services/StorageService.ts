@@ -95,6 +95,10 @@ export const StorageService = {
           ...defaults.bleUuids,
           ...(parsed.bleUuids ?? {}),
         },
+        buzzerConfig: {
+          ...defaults.buzzerConfig,
+          ...(parsed.buzzerConfig ?? {}),
+        },
         devices: (parsed.devices ?? defaults.devices).map((d) => ({
           ...d,
           sdkConfig: d.sdkConfig ?? getDefaultSdkForPlatform(d.platform),
