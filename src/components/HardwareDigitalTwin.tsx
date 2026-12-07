@@ -41,27 +41,85 @@ export const HardwareDigitalTwin: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => void discoverAndPairBluetoothDevice('all')}
+              onClick={() => void discoverAndPairBluetoothDevice('capkid')}
               className="flex min-h-[36px] items-center gap-1.5 rounded-lg border border-teal-600/30 dark:border-teal-400/30 bg-teal-50 dark:bg-teal-950/40 px-2.5 text-[11px] font-semibold text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors whitespace-nowrap shrink-0"
             >
               <Bluetooth className="h-3.5 w-3.5" />
-              <span>{ble.mode === 'web_bluetooth' ? 'BLE Réel' : 'Rechercher BLE'}</span>
+              <span>{ble.mode === 'web_bluetooth' ? 'CapKid BLE' : 'Scanner CapKid'}</span>
             </button>
           </div>
 
-          <div className="relative mx-auto my-3 h-[176px] w-[176px]">
-            <div className="relative flex h-full w-full flex-col items-center justify-center rounded-full border-4 border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80">
+          <div className="relative mx-auto my-3 h-[184px] w-[184px]">
+            {ble.timerRunning && ble.timerSeconds > 0 && (
               <div
-                className="absolute bottom-1/2 left-[calc(50%-1.5px)] h-[66px] w-[3px] origin-bottom rounded-full bg-orange-600 dark:bg-orange-500 transition-transform duration-200"
-                style={{ transform: `rotate(${needleRotation}deg)` }}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-1 rounded-full ring-2 ring-orange-400/35 motion-safe:animate-pulse"
               />
-              <div className="z-10 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-center">
-                <div className="font-mono text-xl font-bold text-slate-900 dark:text-slate-50 tabular-nums">
-                  {mm}:{ss}
-                </div>
-                <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                  {ble.timerRunning ? 'Moteur actif' : ble.telemetry.opticalZeroReached ? 'Zéro ITR8102' : 'Arrêté'}
-                </div>
+            )}
+            <svg viewBox="0 0 184 184" className="h-full w-full block">
+              <circle
+                cx={92}
+                cy={92}
+                r={82}
+                className="fill-slate-50 dark:fill-slate-800/80 stroke-slate-200 dark:stroke-slate-700"
+                strokeWidth={5}
+              />
+              {fraction > 0 && (
+                <circle
+                  cx={92}
+                  cy={92}
+                  r={82}
+                  fill="none"
+                  className="stroke-orange-600 dark:stroke-orange-500 transition-[stroke-dashoffset] duration-700 ease-linear"
+                  strokeWidth={5}
+                  strokeLinecap="round"
+                  strokeDasharray={2 * Math.PI * 82}
+                  strokeDashoffset={2 * Math.PI * 82 * (1 - fraction)}
+                  transform="rotate(-90 92 92)"
+                />
+              )}
+              {Array.from({ length: 12 }).map((_, idx) => {
+                const a = ((idx * 30 - 90) * Math.PI) / 180;
+                const r1 = idx % 3 === 0 ? 68 : 72;
+                const r2 = 77;
+                return (
+                  <line
+                    key={idx}
+                    x1={92 + r1 * Math.cos(a)}
+                    y1={92 + r1 * Math.sin(a)}
+                    x2={92 + r2 * Math.cos(a)}
+                    y2={92 + r2 * Math.sin(a)}
+                    className="stroke-slate-400 dark:stroke-slate-500"
+                    strokeWidth={idx % 3 === 0 ? 2.2 : 1.4}
+                    strokeLinecap="round"
+                  />
+                );
+              })}
+              <g
+                style={{
+                  transform: `rotate(${needleRotation}deg)`,
+                  transformOrigin: '92px 92px',
+                  transition: 'transform 500ms cubic-bezier(0.16, 1, 0.3, 1)',
+                }}
+              >
+                <line
+                  x1={92}
+                  y1={92}
+                  x2={92}
+                  y2={24}
+                  className="stroke-orange-600 dark:stroke-orange-500"
+                  strokeWidth={3.5}
+                  strokeLinecap="round"
+                />
+                <circle cx={92} cy={24} r={5} className="fill-orange-600 dark:fill-orange-500" />
+              </g>
+            </svg>
+            <div className="pointer-events-none absolute inset-[42px] flex flex-col items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-center">
+              <div className="font-mono text-xl font-bold text-slate-900 dark:text-slate-50 tabular-nums">
+                {mm}:{ss}
+              </div>
+              <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                {ble.timerRunning ? 'Moteur actif' : ble.telemetry.opticalZeroReached ? 'Zéro ITR8102' : 'Arrêté'}
               </div>
             </div>
           </div>

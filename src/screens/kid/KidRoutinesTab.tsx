@@ -4,12 +4,20 @@ import { useCapKidStore } from '../../store/useCapKidStore';
 import type { RoutinePeriod } from '../../types/capkid';
 
 export const KidRoutinesTab: React.FC = () => {
+  const kids = useCapKidStore((s) => s.kids);
+  const activeProfileId = useCapKidStore((s) => s.activeProfileId);
   const routines = useCapKidStore((s) => s.routines);
   const toggleKidRoutineStep = useCapKidStore((s) => s.toggleKidRoutineStep);
 
   const [period, setPeriod] = useState<RoutinePeriod>('matin');
 
-  const steps = routines[period] || [];
+  const primaryKidId = kids[0]?.id || 'kid1';
+  const activeKid = kids.find((k) => k.id === activeProfileId) ?? kids[0];
+  const activeKidId = activeKid?.id || primaryKidId;
+
+  const steps = (routines[period] || []).filter(
+    (st) => (st.kidId || primaryKidId) === activeKidId,
+  );
   const doneCount = steps.filter((s) => s.done).length;
   const pct = steps.length > 0 ? Math.round((doneCount / steps.length) * 100) : 0;
 
@@ -18,7 +26,7 @@ export const KidRoutinesTab: React.FC = () => {
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-3">
         <div>
           <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            Mes routines
+            Mes routines · {activeKid?.avatar} {activeKid?.name ?? 'Enfant'}
           </h2>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             Programmées par Maman &amp; Papa

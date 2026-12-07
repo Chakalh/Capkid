@@ -1,5 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { FileUp, Paperclip, Send } from 'lucide-react';
+import {
+  ALLOWED_DOC_MIME_TYPES,
+  isSafeImageDataUrl,
+  MAX_UPLOAD_BYTES,
+} from '../../services/SecuritySanitizer';
 import { useCapKidStore } from '../../store/useCapKidStore';
 
 export const KidDocsTab: React.FC = () => {
@@ -14,12 +19,26 @@ export const KidDocsTab: React.FC = () => {
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setDocName(file.name);
+    if (!ALLOWED_DOC_MIME_TYPES.has(file.type)) {
+      showToast('Format non supporté (accepté : PNG, JPG, WEBP, GIF ou PDF).');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      showToast('Fichier trop volumineux (maximum 5 Mo).');
+      e.target.value = '';
+      return;
+    }
+    setDocName(file.name.slice(0, 120));
     setFileSize(`${Math.max(1, Math.round(file.size / 1024))} Ko`);
     if (file.type.startsWith('image/')) {
       const reader = new FileReader();
       reader.onload = () => {
-        if (typeof reader.result === 'string') setPreviewUrl(reader.result);
+        if (typeof reader.result === 'string' && isSafeImageDataUrl(reader.result)) {
+          setPreviewUrl(reader.result);
+        } else {
+          setPreviewUrl(undefined);
+        }
       };
       reader.readAsDataURL(file);
     } else {
@@ -35,7 +54,7 @@ export const KidDocsTab: React.FC = () => {
       text: `Document transmis : ${finalName}`,
       fileName: finalName,
       fileSize,
-      filePreviewUrl: previewUrl,
+      filePreviewUrl: isSafeImageDataUrl(previewUrl) ? previewUrl : undefined,
     });
     setDocName('');
     setPreviewUrl(undefined);

@@ -2,6 +2,7 @@ import React from 'react';
 import { BellRing, Check, FileText, Pause, Play, RotateCcw, Square, Vibrate, Volume2, VolumeX } from 'lucide-react';
 import { GraphicalTimerDial } from '../../components/GraphicalTimerDial';
 import { BUZZER_PATTERN_LABELS } from '../../services/BleManagerService';
+import { isSafeImageDataUrl } from '../../services/SecuritySanitizer';
 import { useCapKidStore } from '../../store/useCapKidStore';
 import type { BuzzerPattern } from '../../types/capkid';
 
@@ -271,7 +272,7 @@ export const ParentDirectTab: React.FC = () => {
                         {item.fileSize && <span className="font-mono">({item.fileSize})</span>}
                       </div>
                     )}
-                    {item.filePreviewUrl && (
+                    {isSafeImageDataUrl(item.filePreviewUrl) && (
                       <img
                         src={item.filePreviewUrl}
                         alt={item.fileName || 'Document enfant'}

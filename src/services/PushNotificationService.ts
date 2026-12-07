@@ -1,7 +1,20 @@
+import { auth } from './firebase';
+
 export interface PushDispatchResult {
   dispatchedServer: boolean;
   dispatchedSystemNotification: boolean;
   channel: string;
+}
+
+async function getAuthBearerHeader(): Promise<string | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  try {
+    const token = await user.getIdToken();
+    return token ? `Bearer ${token}` : null;
+  } catch {
+    return null;
+  }
 }
 
 export const PushNotificationService = {
@@ -38,20 +51,25 @@ export const PushNotificationService = {
     await this.registerServiceWorker();
 
     let registeredOnServer = false;
-    try {
-      const res = await fetch('/api/notifications/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          familyId,
-          role,
-          platform: 'web-sw',
-          permission,
-        }),
-      });
-      registeredOnServer = res.ok;
-    } catch {
-      registeredOnServer = false;
+    const authHeader = await getAuthBearerHeader();
+    if (authHeader && familyId !== 'famille-capkid-demo') {
+      try {
+        const res = await fetch('/api/notifications/register', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: authHeader,
+          },
+          body: JSON.stringify({
+            familyId,
+            role,
+            platform: 'web-sw',
+          }),
+        });
+        registeredOnServer = res.ok;
+      } catch {
+        registeredOnServer = false;
+      }
     }
 
     return { permission, registeredOnServer };
@@ -66,19 +84,25 @@ export const PushNotificationService = {
     let dispatchedServer = false;
     let channel = 'local';
 
-    try {
-      const res = await fetch('/api/notifications/push', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ familyId, title, body, privacyLevel }),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { channel?: string };
-        dispatchedServer = true;
-        channel = json.channel || 'server-push';
+    const authHeader = await getAuthBearerHeader();
+    if (authHeader && familyId !== 'famille-capkid-demo') {
+      try {
+        const res = await fetch('/api/notifications/push', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: authHeader,
+          },
+          body: JSON.stringify({ familyId, title, body, privacyLevel }),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as { channel?: string };
+          dispatchedServer = true;
+          channel = json.channel || 'server-push';
+        }
+      } catch {
+        dispatchedServer = false;
       }
-    } catch {
-      dispatchedServer = false;
     }
 
     let dispatchedSystemNotification = false;

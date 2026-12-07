@@ -90,6 +90,7 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorizedUids": { "type": "array" },
+        "kidId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "period": { "type": "string", "enum": ["matin", "apres_ecole", "soir"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 120 },
         "targetTime": { "type": "string", "maxLength": 10 },

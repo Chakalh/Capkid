@@ -301,7 +301,7 @@ export class FirestoreSyncManager {
     const authorizedUids = this.getEffectiveAuthorizedUids(user.uid);
     try {
       if (this.knownRoutineIds.has(step.id)) {
-        await updateDoc(docRef, {
+        const updatePayload: Record<string, unknown> = {
           period: step.period,
           title: step.title.slice(0, 120),
           targetTime: step.targetTime.slice(0, 10),
@@ -309,9 +309,13 @@ export class FirestoreSyncManager {
           done: step.done,
           order: Math.max(0, Math.min(200, Math.round(step.order))),
           authorizedUids,
-        });
+        };
+        if (step.kidId) {
+          updatePayload.kidId = step.kidId.slice(0, 128);
+        }
+        await updateDoc(docRef, updatePayload);
       } else {
-        await setDoc(docRef, {
+        const createPayload: Record<string, unknown> = {
           id: step.id,
           ownerUid: user.uid,
           authorizedUids,
@@ -321,7 +325,11 @@ export class FirestoreSyncManager {
           durationMinutes: Math.max(1, Math.min(180, Math.round(step.durationMinutes))),
           done: step.done,
           order: Math.max(0, Math.min(200, Math.round(step.order))),
-        });
+        };
+        if (step.kidId) {
+          createPayload.kidId = step.kidId.slice(0, 128);
+        }
+        await setDoc(docRef, createPayload);
         this.knownRoutineIds.add(step.id);
       }
     } catch (error) {

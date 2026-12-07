@@ -76,10 +76,11 @@ service cloud.firestore {
 
     function isValidRoutineStep(data, stepId) {
       return data.keys().hasAll(['id', 'ownerUid', 'authorizedUids', 'period', 'title', 'targetTime', 'durationMinutes', 'done', 'order'])
-        && data.keys().hasOnly(['id', 'ownerUid', 'authorizedUids', 'period', 'title', 'targetTime', 'durationMinutes', 'done', 'order'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'authorizedUids', 'kidId', 'period', 'title', 'targetTime', 'durationMinutes', 'done', 'order'])
         && isValidId(data.id) && data.id == stepId
         && isValidId(data.ownerUid)
         && isValidAuthorizedUids(data.authorizedUids)
+        && (!('kidId' in data) || isValidId(data.kidId))
         && data.period in ['matin', 'apres_ecole', 'soir']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.targetTime is string && data.targetTime.size() >= 3 && data.targetTime.size() <= 10
@@ -138,6 +139,8 @@ service cloud.firestore {
         && isValidFamilyWorkspace(incoming(), familyId)
         && incoming().ownerUid == existing().ownerUid
         && incoming().familyId == existing().familyId
+        && existing().ownerUid in incoming().authorizedUids
+        && (incoming().authorizedUids == existing().authorizedUids || existing().ownerUid == request.auth.uid)
         && incoming().diff(existing()).affectedKeys().hasOnly(['authorizedUids', 'familyMode', 'custodyParent', 'schoolZone', 'watchPrivacy', 'updatedAt']);
       allow delete: if isVerifiedUser() && isValidId(familyId) && existing().ownerUid == request.auth.uid;
 
@@ -156,6 +159,7 @@ service cloud.firestore {
           && isValidFamilyEvent(incoming(), eventId)
           && incoming().ownerUid == existing().ownerUid
           && incoming().id == existing().id
+          && existing().ownerUid in incoming().authorizedUids
           && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'time', 'vibSignature', 'authorizedUids']);
         allow delete: if isVerifiedUser() && isValidId(eventId) && isFamilyAuthorized(familyId);
       }
@@ -175,7 +179,8 @@ service cloud.firestore {
           && isValidRoutineStep(incoming(), stepId)
           && incoming().ownerUid == existing().ownerUid
           && incoming().id == existing().id
-          && incoming().diff(existing()).affectedKeys().hasOnly(['period', 'title', 'targetTime', 'durationMinutes', 'done', 'order', 'authorizedUids']);
+          && existing().ownerUid in incoming().authorizedUids
+          && incoming().diff(existing()).affectedKeys().hasOnly(['kidId', 'period', 'title', 'targetTime', 'durationMinutes', 'done', 'order', 'authorizedUids']);
         allow delete: if isVerifiedUser() && isValidId(stepId) && isFamilyAuthorized(familyId);
       }
 

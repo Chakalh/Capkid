@@ -256,9 +256,9 @@ class CapKidBleUuids {
 
   async scanNearbyBluetoothDevice(
     options: {
-      mode: 'capkid' | 'all';
+      mode?: 'capkid';
       uuids?: BleUuidConfig;
-    } = { mode: 'all' },
+    } = {},
   ): Promise<{
     connected: boolean;
     cancelled?: boolean;
@@ -274,7 +274,7 @@ class CapKidBleUuids {
       return {
         connected: false,
         message:
-          'Web Bluetooth indisponible dans ce navigateur (ouvrable sur Google Chrome Android/Desktop).',
+          'Web Bluetooth indisponible dans ce navigateur (ouvrez CapKid sur Google Chrome Android ou Desktop).',
       };
     }
 
@@ -282,8 +282,7 @@ class CapKidBleUuids {
       const nav = navigator as Navigator & {
         bluetooth: {
           requestDevice: (opts: {
-            filters?: Array<{ namePrefix: string }>;
-            acceptAllDevices?: boolean;
+            filters: Array<{ namePrefix?: string; services?: string[] }>;
             optionalServices?: string[];
           }) => Promise<{
             id?: string;
@@ -307,24 +306,22 @@ class CapKidBleUuids {
         uuids.braceletService,
         'battery_service',
         'device_information',
-        'heart_rate',
-        'generic_access',
       ];
 
-      const requestOpts =
-        options.mode === 'capkid'
-          ? {
-              filters: [{ namePrefix: 'CapKid' }, { namePrefix: 'XIAO' }],
-              optionalServices,
-            }
-          : {
-              acceptAllDevices: true,
-              optionalServices,
-            };
+      const requestOpts = {
+        filters: [
+          { namePrefix: 'CapKid' },
+          { namePrefix: 'CAPKID' },
+          { namePrefix: 'XIAO' },
+          { services: [uuids.timerService] },
+          { services: [uuids.braceletService] },
+        ],
+        optionalServices,
+      };
 
       const device = await nav.bluetooth.requestDevice(requestOpts);
-      const deviceName = device.name?.trim() || 'Appareil Bluetooth BLE';
-      const platform = this.inferPlatformFromName(deviceName);
+      const deviceName = device.name?.trim() || 'Appareil CapKid BLE';
+      const platform = 'BLE CapKid' as const;
 
       let gattConnected = false;
       let batteryPct: number | undefined;

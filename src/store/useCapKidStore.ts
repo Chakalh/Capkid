@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { createInitialCapKidData, DEFAULT_BLE_UUIDS } from '../data/schoolHolidays';
 import { AuthService } from '../services/AuthService';
 import { BleManagerService } from '../services/BleManagerService';
+import { inferWifiWatchPlatform } from '../services/DeviceDiscoveryService';
 import { FirebaseAuthService } from '../services/FirebaseAuthService';
 import { firestoreSync } from '../services/FirestoreSyncService';
 import { OfflineDbService } from '../services/OfflineDbService';
@@ -53,6 +54,7 @@ interface CapKidStore extends CapKidPersistedData {
   activeProfileId: ProfileId | null;
   parentTab: ParentTabId;
   kidTab: KidTabId;
+  selectedRoutineKidId: string;
   viewMode: ViewMode;
   docsModalOpen: boolean;
   oauthLoading: OAuthProvider | null;
@@ -101,10 +103,12 @@ interface CapKidStore extends CapKidPersistedData {
   addEvent: (ev: Omit<CalendarEvent, 'id'>) => void;
   deleteEvent: (id: string) => void;
 
-  addRoutineStep: (period: RoutinePeriod, title: string, targetTime: string, durationMinutes: number) => void;
+  setSelectedRoutineKidId: (kidId: string) => void;
+  addRoutineStep: (period: RoutinePeriod, title: string, targetTime: string, durationMinutes: number, kidId?: string) => void;
   updateRoutineStep: (period: RoutinePeriod, stepId: string, patch: Partial<Pick<RoutineStep, 'title' | 'targetTime' | 'durationMinutes'>>) => void;
   moveRoutineStep: (period: RoutinePeriod, stepId: string, direction: 'up' | 'down') => void;
   deleteRoutineStep: (period: RoutinePeriod, stepId: string) => void;
+  copyRoutineToKid: (fromKidId: string, toKidId: string, period: RoutinePeriod) => void;
   toggleKidRoutineStep: (period: RoutinePeriod, stepId: string) => void;
   renameVibSignature: (id: HapticSignatureId, newLabel: string) => void;
 
@@ -118,7 +122,7 @@ interface CapKidStore extends CapKidPersistedData {
       batteryPct?: number;
     },
   ) => void;
-  discoverAndPairBluetoothDevice: (mode: 'capkid' | 'all') => Promise<{
+  discoverAndPairBluetoothDevice: (mode?: 'capkid') => Promise<{
     connected: boolean;
     deviceName?: string;
     message: string;
@@ -260,6 +264,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     activeProfileId: null,
     parentTab: 'agenda',
     kidTab: 'routines',
+    selectedRoutineKidId: initialPersisted.kids[0]?.id || 'kid1',
     viewMode: 'split',
     docsModalOpen: false,
     oauthLoading: null,
@@ -752,6 +757,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
 
     setParentTab: (tab) => set({ parentTab: tab }),
     setKidTab: (tab) => set({ kidTab: tab }),
+    setSelectedRoutineKidId: (kidId) => set({ selectedRoutineKidId: kidId }),
 
     toggleTheme: () => {
       set((s) => {
@@ -861,13 +867,19 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       void firestoreSync.removeEvent(st.settings.familyId, id);
     },
 
-    addRoutineStep: (period, title, targetTime, durationMinutes) => {
+    addRoutineStep: (period, title, targetTime, durationMinutes, kidId) => {
       if (!title.trim()) return;
       let createdStep: RoutineStep | null = null;
+      let targetKidName = 'l’enfant';
       set((s) => {
+        const primaryKidId = s.kids[0]?.id || 'kid1';
+        const resolvedKidId = kidId || s.selectedRoutineKidId || primaryKidId;
+        const kidObj = s.kids.find((k) => k.id === resolvedKidId);
+        if (kidObj) targetKidName = kidObj.name;
         const existing = s.routines[period];
         createdStep = {
           id: `step_${Date.now()}`,
+          kidId: resolvedKidId,
           period,
           title: title.trim(),
           targetTime: targetTime || '08:00',
@@ -880,13 +892,16 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
             ...s.routines,
             [period]: [...existing, createdStep],
           },
-          hwLogs: [makeLog('SYNC', `Étape ajoutée (${period}) : ${createdStep.title}`), ...s.hwLogs].slice(0, 60),
+          hwLogs: [
+            makeLog('SYNC', `Étape ajoutée (${period} · ${targetKidName}) : ${createdStep.title}`),
+            ...s.hwLogs,
+          ].slice(0, 60),
         };
       });
       const st = get();
       persistAndSync(st);
       if (createdStep) void firestoreSync.upsertRoutineStep(st.settings.familyId, createdStep);
-      get().showToast('Étape synchronisée avec l’espace Enfant');
+      get().showToast(`Étape ajoutée pour ${targetKidName}`);
     },
 
     updateRoutineStep: (period, stepId, patch) => {
@@ -904,14 +919,30 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
 
     moveRoutineStep: (period, stepId, direction) => {
       set((s) => {
-        const list = [...s.routines[period]];
-        const idx = list.findIndex((st) => st.id === stepId);
-        if (idx === -1) return s;
-        const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
-        if (targetIdx < 0 || targetIdx >= list.length) return s;
-        const [item] = list.splice(idx, 1);
-        list.splice(targetIdx, 0, item);
-        const reindexed = list.map((st, order) => ({ ...st, order }));
+        const primaryKidId = s.kids[0]?.id || 'kid1';
+        const allSteps = [...s.routines[period]];
+        const targetStep = allSteps.find((st) => st.id === stepId);
+        if (!targetStep) return s;
+        const stepKidId = targetStep.kidId || primaryKidId;
+
+        const kidIndices: number[] = [];
+        allSteps.forEach((st, index) => {
+          if ((st.kidId || primaryKidId) === stepKidId) {
+            kidIndices.push(index);
+          }
+        });
+        const posInKid = kidIndices.findIndex((globalIdx) => allSteps[globalIdx].id === stepId);
+        if (posInKid === -1) return s;
+        const neighborPosInKid = direction === 'up' ? posInKid - 1 : posInKid + 1;
+        if (neighborPosInKid < 0 || neighborPosInKid >= kidIndices.length) return s;
+
+        const fromIdx = kidIndices[posInKid];
+        const toIdx = kidIndices[neighborPosInKid];
+        const tmp = allSteps[fromIdx];
+        allSteps[fromIdx] = allSteps[toIdx];
+        allSteps[toIdx] = tmp;
+
+        const reindexed = allSteps.map((st, order) => ({ ...st, order }));
         return {
           routines: {
             ...s.routines,
@@ -940,17 +971,62 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       void firestoreSync.removeRoutineStep(st.settings.familyId, stepId);
     },
 
+    copyRoutineToKid: (fromKidId, toKidId, period) => {
+      if (!fromKidId || !toKidId || fromKidId === toKidId) return;
+      const state = get();
+      const primaryKidId = state.kids[0]?.id || 'kid1';
+      const sourceSteps = (state.routines[period] || []).filter(
+        (st) => (st.kidId || primaryKidId) === fromKidId,
+      );
+      if (sourceSteps.length === 0) {
+        get().showToast('Aucune étape modèle à copier sur ce créneau');
+        return;
+      }
+
+      const baseOrder = state.routines[period].length;
+      const now = Date.now();
+      const cloned: RoutineStep[] = sourceSteps.map((st, idx) => ({
+        ...st,
+        id: `step_${now}_${idx}`,
+        kidId: toKidId,
+        done: false,
+        order: baseOrder + idx,
+      }));
+      const targetKidName = state.kids.find((k) => k.id === toKidId)?.name || 'l’enfant';
+
+      set((s) => ({
+        routines: {
+          ...s.routines,
+          [period]: [...s.routines[period], ...cloned],
+        },
+        hwLogs: [
+          makeLog('SYNC', `Routine ${period} copiée pour ${targetKidName} (${cloned.length} étapes)`),
+          ...s.hwLogs,
+        ].slice(0, 60),
+      }));
+      const st = get();
+      persistAndSync(st);
+      cloned.forEach((step) => {
+        void firestoreSync.upsertRoutineStep(st.settings.familyId, step);
+      });
+      get().showToast(`Routine copiée pour ${targetKidName}`);
+    },
+
     toggleKidRoutineStep: (period, stepId) => {
-      const target = get().routines[period].find((st) => st.id === stepId);
+      const state = get();
+      const target = state.routines[period].find((st) => st.id === stepId);
       if (!target) return;
       const nextDone = !target.done;
+      const primaryKidId = state.kids[0]?.id || 'kid1';
+      const kidName =
+        state.kids.find((k) => k.id === (target.kidId || primaryKidId))?.name || 'l’enfant';
       set((s) => ({
         routines: {
           ...s.routines,
           [period]: s.routines[period].map((st) => (st.id === stepId ? { ...st, done: nextDone } : st)),
         },
         hwLogs: [
-          makeLog('SYNC', `Routine enfant ${nextDone ? 'validée' : 'décochée'} : ${target.title}`),
+          makeLog('SYNC', `Routine ${kidName} ${nextDone ? 'validée' : 'décochée'} : ${target.title}`),
           ...s.hwLogs,
         ].slice(0, 60),
       }));
@@ -959,7 +1035,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       const updated = st.routines[period].find((x) => x.id === stepId);
       if (updated) void firestoreSync.upsertRoutineStep(st.settings.familyId, updated);
       if (nextDone) {
-        get().triggerNotification('Étape de routine validée', `${target.title} terminée par l’enfant`);
+        get().triggerNotification('Étape de routine validée', `${target.title} terminée par ${kidName}`);
         get().triggerHapticTest('transition_douce');
       }
     },
@@ -1025,7 +1101,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       get().showToast(`${cleanName} associé (${transport})`);
     },
 
-    discoverAndPairBluetoothDevice: async (mode) => {
+    discoverAndPairBluetoothDevice: async (mode = 'capkid') => {
       const res = await BleManagerService.scanNearbyBluetoothDevice({
         mode,
         uuids: get().bleUuids,
@@ -1060,10 +1136,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
               {
                 id: `ble_${Date.now()}`,
                 name: res.deviceName!,
-                type:
-                  detectedPlatform === 'BLE CapKid'
-                    ? 'Périphérique BLE détecté'
-                    : `Montre ${detectedPlatform}`,
+                type: 'Périphérique CapKid BLE',
                 platform: detectedPlatform,
                 connected: true,
                 batteryPct: res.batteryPct ?? 100,
@@ -1079,8 +1152,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
             ble: {
               ...s.ble,
               mode: 'web_bluetooth',
-              timerConnected:
-                detectedPlatform === 'BLE CapKid' ? true : s.ble.timerConnected,
+              timerConnected: true,
               watchConnected: nextDevices.some(
                 (d) =>
                   d.connected &&
@@ -1106,10 +1178,21 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       };
     },
 
-    pairWifiDevice: (name, endpointUrl, platform = 'Wi-Fi CapKid') => {
+    pairWifiDevice: (name, endpointUrl, platform) => {
       const cleanUrl = endpointUrl.trim();
-      const cleanName = name.trim() || `Appareil Wi-Fi (${cleanUrl})`;
-      get().addPairedDevice(cleanName, 'Appareil réseau local Wi-Fi', platform, {
+      const resolvedPlatform =
+        platform ?? inferWifiWatchPlatform(`${name} ${cleanUrl}`, 'Wear OS');
+      const cleanName =
+        name.trim() ||
+        (resolvedPlatform === 'Wi-Fi CapKid'
+          ? `Appareil Wi-Fi (${cleanUrl})`
+          : `Montre ${resolvedPlatform}`);
+      const deviceType =
+        resolvedPlatform === 'Wi-Fi CapKid'
+          ? 'Module Wi-Fi CapKid'
+          : `Montre connectée Wi-Fi (${resolvedPlatform})`;
+
+      get().addPairedDevice(cleanName, deviceType, resolvedPlatform, {
         transport: 'Wi-Fi',
         addressOrEndpoint: cleanUrl,
       });
@@ -1572,6 +1655,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
         activeProfileId: null,
         parentTab: 'agenda',
         kidTab: 'routines',
+        selectedRoutineKidId: fresh.kids[0]?.id || 'kid1',
         cloudSyncStatus: 'offline',
         ble: {
           mode: 'simulator',

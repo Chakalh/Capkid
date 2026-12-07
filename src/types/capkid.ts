@@ -83,6 +83,7 @@ export interface BleUuidConfig {
 
 export interface RoutineStep {
   id: string;
+  kidId?: string;
   period: RoutinePeriod;
   title: string;
   targetTime: string;

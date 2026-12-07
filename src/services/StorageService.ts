@@ -66,9 +66,21 @@ export const StorageService = {
       if (!parsed || !parsed.parents || !parsed.routines) {
         return defaults;
       }
+      const primaryKidId = parsed.kids?.[0]?.id || defaults.kids[0].id;
+      const normalizeSteps = (steps: typeof defaults.routines.matin | undefined, fallback: typeof defaults.routines.matin) =>
+        (steps ?? fallback).map((st) => ({
+          ...st,
+          kidId: st.kidId || primaryKidId,
+        }));
+
       return {
         ...defaults,
         ...parsed,
+        routines: {
+          matin: normalizeSteps(parsed.routines.matin, defaults.routines.matin),
+          apres_ecole: normalizeSteps(parsed.routines.apres_ecole, defaults.routines.apres_ecole),
+          soir: normalizeSteps(parsed.routines.soir, defaults.routines.soir),
+        },
         parents: {
           maman: {
             ...defaults.parents.maman,
@@ -92,8 +104,14 @@ export const StorageService = {
           ...(parsed.settings ?? {}),
         },
         bleUuids: {
-          ...defaults.bleUuids,
-          ...(parsed.bleUuids ?? {}),
+          timerService: parsed.bleUuids?.timerService || defaults.bleUuids.timerService,
+          timerSetSeconds: parsed.bleUuids?.timerSetSeconds || defaults.bleUuids.timerSetSeconds,
+          timerControl: parsed.bleUuids?.timerControl || defaults.bleUuids.timerControl,
+          telemetry: parsed.bleUuids?.telemetry || defaults.bleUuids.telemetry,
+          buzzerControl: parsed.bleUuids?.buzzerControl || defaults.bleUuids.buzzerControl,
+          braceletService: parsed.bleUuids?.braceletService || defaults.bleUuids.braceletService,
+          hapticTrigger: parsed.bleUuids?.hapticTrigger || defaults.bleUuids.hapticTrigger,
+          buttonAck: parsed.bleUuids?.buttonAck || defaults.bleUuids.buttonAck,
         },
         buzzerConfig: {
           ...defaults.buzzerConfig,

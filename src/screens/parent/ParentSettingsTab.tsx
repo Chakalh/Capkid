@@ -5,15 +5,16 @@ import {
   ChevronDown,
   Cloud,
   Copy,
+  Cpu,
   Fingerprint,
   Loader2,
   Moon,
   Plus,
   Radar,
   RefreshCw,
-  Search,
   Sun,
   Trash2,
+  Watch,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { BleManagerService } from '../../services/BleManagerService';
 import {
   DeviceDiscoveryService,
   type NetworkConnectionStatus,
+  type WatchWifiFilter,
   type WifiProbeResult,
 } from '../../services/DeviceDiscoveryService';
 import {
@@ -38,13 +40,13 @@ import type {
 } from '../../types/capkid';
 
 const DEVICE_PRESETS: Array<{ label: string; type: string; platform: WatchPlatform }> = [
-  { label: '⌚ Apple Watch (watchOS)', type: 'Apple Watch', platform: 'watchOS' },
-  { label: '⌚ Samsung Galaxy Watch (Wear OS)', type: 'Galaxy Watch', platform: 'Wear OS' },
-  { label: '⌚ Montre Garmin (Connect IQ SDK)', type: 'Garmin Connect IQ', platform: 'Garmin' },
-  { label: '⌚ Fitbit / Pixel Watch (Companion SDK)', type: 'Fitbit / Pixel Watch', platform: 'Fitbit / Pixel Watch' },
-  { label: '🧒 Montre Enfant 4G/GPS', type: 'Montre Enfant 4G/GPS', platform: 'Montre Enfant 4G/GPS' },
-  { label: '⏱ Minuteur CapKid BLE (XIAO nRF52840)', type: 'Minuteur Motorisé XIAO nRF52840', platform: 'BLE CapKid' },
-  { label: '📡 Appareil CapKid Wi-Fi (IP / mDNS)', type: 'Module Wi-Fi CapKid', platform: 'Wi-Fi CapKid' },
+  { label: '⌚ Apple Watch', type: 'Apple Watch', platform: 'watchOS' },
+  { label: '⌚ Samsung Galaxy Watch', type: 'Samsung Galaxy Watch', platform: 'Wear OS' },
+  { label: '⌚ Montre Garmin', type: 'Montre Garmin', platform: 'Garmin' },
+  { label: '⌚ Fitbit / Google Pixel Watch', type: 'Fitbit / Pixel Watch', platform: 'Fitbit / Pixel Watch' },
+  { label: '🧒 Montre Enfant 4G / GPS', type: 'Montre Enfant 4G/GPS', platform: 'Montre Enfant 4G/GPS' },
+  { label: '⏱ Minuteur CapKid', type: 'Minuteur CapKid', platform: 'BLE CapKid' },
+  { label: '🎗️ Bracelet CapKid', type: 'Bracelet CapKid', platform: 'BLE CapKid' },
 ];
 
 export const ParentSettingsTab: React.FC = () => {
@@ -84,6 +86,8 @@ export const ParentSettingsTab: React.FC = () => {
   const [editingSdkDeviceId, setEditingSdkDeviceId] = useState<string | null>(null);
   const [sdkAppIdDraft, setSdkAppIdDraft] = useState('');
 
+  const [discoveryChannel, setDiscoveryChannel] = useState<'bluetooth' | 'wifi'>('bluetooth');
+
   const [bleSupport, setBleSupport] = useState<{ supported: boolean; available: boolean; reason?: string }>({
     supported: BleManagerService.isWebBluetoothAvailable(),
     available: BleManagerService.isWebBluetoothAvailable(),
@@ -94,10 +98,12 @@ export const ParentSettingsTab: React.FC = () => {
   const [wifiStatus, setWifiStatus] = useState<NetworkConnectionStatus>(() =>
     DeviceDiscoveryService.getNetworkConnectionStatus(),
   );
+  const [watchWifiFilter, setWatchWifiFilter] = useState<WatchWifiFilter>('all');
   const [wifiHostInput, setWifiHostInput] = useState('');
   const [wifiDeviceNameInput, setWifiDeviceNameInput] = useState('');
   const [wifiScanning, setWifiScanning] = useState(false);
   const [wifiResults, setWifiResults] = useState<WifiProbeResult[]>([]);
+  const [showUnreachableWifi, setShowUnreachableWifi] = useState(false);
 
   const [uuidDrafts, setUuidDrafts] = useState<BleUuidConfig>(bleUuids);
   const [familyIdDraft, setFamilyIdDraft] = useState(settings.familyId);
@@ -105,6 +111,10 @@ export const ParentSettingsTab: React.FC = () => {
   useEffect(() => {
     setFamilyIdDraft(settings.familyId);
   }, [settings.familyId]);
+
+  useEffect(() => {
+    setUuidDrafts(bleUuids);
+  }, [bleUuids]);
 
   const [newKidName, setNewKidName] = useState('');
   const [newKidPin, setNewKidPin] = useState('');
@@ -135,11 +145,11 @@ export const ParentSettingsTab: React.FC = () => {
     };
   }, []);
 
-  const handleBluetoothScan = async (mode: 'capkid' | 'all') => {
+  const handleBluetoothScan = async () => {
     setBleScanning(true);
     setBleScanFeedback(null);
     try {
-      const res = await discoverAndPairBluetoothDevice(mode);
+      const res = await discoverAndPairBluetoothDevice('capkid');
       setBleScanFeedback(res.message);
     } finally {
       setBleScanning(false);
@@ -148,9 +158,14 @@ export const ParentSettingsTab: React.FC = () => {
 
   const handleWifiScan = async () => {
     setWifiScanning(true);
+    setShowUnreachableWifi(false);
     setWifiStatus(DeviceDiscoveryService.getNetworkConnectionStatus());
     try {
-      const results = await DeviceDiscoveryService.scanLocalWifiTargets(wifiHostInput);
+      const results = await DeviceDiscoveryService.scanWifiWatches({
+        filter: watchWifiFilter,
+        customTarget: wifiHostInput,
+        customPlatform: watchWifiFilter === 'all' ? undefined : watchWifiFilter,
+      });
       setWifiResults(results);
     } finally {
       setWifiScanning(false);
@@ -181,393 +196,555 @@ export const ParentSettingsTab: React.FC = () => {
 
   return (
     <div className="space-y-2.5">
-      {/* Accordion 1: Device Discovery (Bluetooth & Wi-Fi) + Watch SDK + BLE UUID Firmware Alignment */}
+      {/* Accordion 1: Consumer-friendly Device & Watch Management */}
       <details
         open
         className="group rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
       >
-        <summary className="flex min-h-[48px] cursor-pointer list-none items-center justify-between px-3.5 py-2.5 text-xs font-bold text-slate-900 dark:text-slate-100">
-          <span>📡 1. Appareils (Recherche Bluetooth &amp; Wi-Fi)</span>
+        <summary className="flex min-h-[48px] cursor-pointer list-none items-center justify-between px-4 py-3 text-xs font-bold text-slate-900 dark:text-slate-100">
+          <span>1. Appareils &amp; Montres connectées</span>
           <ChevronDown className="h-4 w-4 text-slate-400 transition-transform group-open:rotate-180" />
         </summary>
-        <div className="border-t border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
-          {/* Interactive Bluetooth & Wi-Fi Scanner */}
-          <div className="grid grid-cols-1 gap-2.5">
-            {/* Bluetooth BLE Discovery Card */}
-            <div className="rounded-xl border border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/30 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-sky-950 dark:text-sky-200">
-                  <Bluetooth className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                  <span>Recherche Bluetooth (BLE)</span>
-                </div>
-                <span
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                    bleSupport.supported && bleSupport.available
-                      ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
-                      : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-                  }`}
-                >
-                  {bleSupport.supported && bleSupport.available
-                    ? 'BLE prêt'
-                    : bleSupport.supported
-                      ? 'BLE inactif'
-                      : 'Chrome requis'}
-                </span>
-              </div>
-
-              <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                Scannez les appareils Bluetooth à proximité (minuteur XIAO, bracelet, montre connectée).
-              </p>
-
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  disabled={bleScanning}
-                  onClick={() => void handleBluetoothScan('all')}
-                  className="flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 px-3 text-xs font-bold text-white whitespace-nowrap"
-                >
-                  {bleScanning ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Search className="h-3.5 w-3.5" />
-                  )}
-                  <span>Scanner tous appareils BLE</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={bleScanning}
-                  onClick={() => void handleBluetoothScan('capkid')}
-                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-sky-300 dark:border-sky-800 bg-white dark:bg-slate-900 hover:bg-sky-50 dark:hover:bg-slate-800 disabled:opacity-60 px-3 text-xs font-bold text-sky-800 dark:text-sky-300 whitespace-nowrap"
-                >
-                  <Bluetooth className="h-3.5 w-3.5" />
-                  <span>CapKid uniquement</span>
-                </button>
-              </div>
-
-              {(bleScanFeedback || bleSupport.reason) && (
-                <div className="rounded-lg bg-white/80 dark:bg-slate-900/80 border border-sky-200/80 dark:border-sky-900/50 px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300">
-                  {bleScanFeedback || bleSupport.reason}
-                </div>
-              )}
+        <div className="border-t border-slate-200 dark:border-slate-800 p-4 space-y-5">
+          {/* Segmented Discovery Switcher */}
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+              <button
+                type="button"
+                onClick={() => setDiscoveryChannel('bluetooth')}
+                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                  discoveryChannel === 'bluetooth'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <Bluetooth className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                <span>Bluetooth · CapKid</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDiscoveryChannel('wifi')}
+                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                  discoveryChannel === 'wifi'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <Watch className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                <span>Wi-Fi · Montres</span>
+              </button>
             </div>
 
-            {/* Wi-Fi / LAN Discovery Card */}
-            <div className="rounded-xl border border-teal-200 dark:border-teal-900/60 bg-teal-50/70 dark:bg-teal-950/30 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-teal-950 dark:text-teal-200">
-                  <Wifi className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
-                  <span>Recherche Wi-Fi / Réseau local</span>
+            {discoveryChannel === 'bluetooth' ? (
+              <div className="space-y-3.5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400">
+                    <Bluetooth className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Appareils CapKid uniquement
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span
+                        className={
+                          bleSupport.supported && bleSupport.available
+                            ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                            : 'font-semibold text-amber-700 dark:text-amber-400'
+                        }
+                      >
+                        {bleSupport.supported && bleSupport.available
+                          ? 'Bluetooth prêt'
+                          : bleSupport.supported
+                            ? 'Bluetooth désactivé'
+                            : 'Ouvrir dans Chrome pour connecter'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>Minuteur et bracelet de votre enfant</span>
+                    </div>
+                  </div>
                 </div>
-                <span
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                    wifiStatus.online
-                      ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
-                      : 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300'
-                  }`}
-                >
-                  {wifiStatus.online ? `Réseau : ${wifiStatus.type}` : 'Hors-ligne'}
-                </span>
-              </div>
 
-              <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                Détectez un appareil Wi-Fi CapKid ou montre sur votre box (mDNS <span className="font-mono">.local</span>, SoftAP <span className="font-mono">192.168.4.1</span> ou IP).
-              </p>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 border-y border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center gap-2.5 py-2.5">
+                    <Cpu className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        Minuteur CapKid
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        Décompte visuel et sonnerie
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5 py-2.5">
+                    <Radar className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        Bracelet CapKid
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        Vibrations douces et rappels au poignet
+                      </div>
+                    </div>
+                  </div>
+                </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                <input
-                  type="text"
-                  value={wifiHostInput}
-                  onChange={(e) => setWifiHostInput(e.target.value)}
-                  placeholder="IP ou nom (ex. 192.168.1.45)"
-                  className="min-h-[38px] rounded-xl border border-teal-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 font-mono text-[11px] text-slate-900 dark:text-slate-100"
-                />
-                <input
-                  type="text"
-                  value={wifiDeviceNameInput}
-                  onChange={(e) => setWifiDeviceNameInput(e.target.value)}
-                  placeholder="Nom (ex. Minuteur Salon)"
-                  className="min-h-[38px] rounded-xl border border-teal-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs text-slate-900 dark:text-slate-100"
-                />
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  disabled={wifiScanning}
-                  onClick={() => void handleWifiScan()}
-                  className="flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 px-3 text-xs font-bold text-white whitespace-nowrap"
+                  disabled={bleScanning}
+                  onClick={() => void handleBluetoothScan()}
+                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 px-4 text-xs font-bold text-white transition-colors active:scale-[0.99] whitespace-nowrap"
                 >
-                  {wifiScanning ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {bleScanning ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <Radar className="h-3.5 w-3.5" />
+                    <Bluetooth className="h-4 w-4" />
                   )}
-                  <span>Rechercher en Wi-Fi</span>
+                  <span>
+                    {bleScanning
+                      ? 'Recherche en cours…'
+                      : 'Rechercher un appareil CapKid'}
+                  </span>
                 </button>
-                {wifiHostInput.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      pairWifiDevice(wifiDeviceNameInput, wifiHostInput);
-                      setWifiHostInput('');
-                      setWifiDeviceNameInput('');
-                    }}
-                    className="flex min-h-[38px] items-center gap-1 rounded-xl border border-teal-300 dark:border-teal-800 bg-white dark:bg-slate-900 px-3 text-xs font-bold text-teal-800 dark:text-teal-300 whitespace-nowrap"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Associer IP</span>
-                  </button>
+
+                {(bleScanFeedback || bleSupport.reason) && (
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {bleScanFeedback || bleSupport.reason}
+                  </p>
                 )}
               </div>
-
-              {wifiResults.length > 0 && (
-                <div className="space-y-1.5 pt-1">
-                  {wifiResults.map((res) => (
-                    <div
-                      key={res.id + res.target}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-900 dark:text-slate-100 truncate">
-                          <span
-                            className={`h-2 w-2 rounded-full shrink-0 ${
-                              res.status === 'reachable'
-                                ? 'bg-emerald-500'
-                                : res.status === 'blocked_https'
-                                  ? 'bg-amber-500'
-                                  : 'bg-slate-400'
-                            }`}
-                          />
-                          <span className="truncate">{res.label}</span>
-                          <span className="font-mono text-[10px] text-slate-500">({res.target})</span>
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                          {res.detail}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          pairWifiDevice(
-                            wifiDeviceNameInput.trim() || res.detectedName || res.label,
-                            res.target,
-                            res.detectedPlatform ?? 'Wi-Fi CapKid',
-                          )
-                        }
-                        className="shrink-0 rounded-lg bg-teal-700 hover:bg-teal-800 px-2.5 py-1.5 text-[10.5px] font-bold text-white"
-                      >
-                        Associer
-                      </button>
+            ) : (
+              <div className="space-y-3.5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400">
+                    <Watch className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Montres connectées sur votre Wi-Fi
                     </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span
+                        className={
+                          wifiStatus.online
+                            ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                            : 'font-semibold text-red-600 dark:text-red-400'
+                        }
+                      >
+                        {wifiStatus.online ? 'Wi-Fi actif' : 'Hors-ligne'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>Toutes marques compatibles</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Watch Brand Selector */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'Toutes' },
+                      { id: 'watchOS', label: 'Apple Watch' },
+                      { id: 'Wear OS', label: 'Galaxy / Wear' },
+                      { id: 'Garmin', label: 'Garmin' },
+                      { id: 'Fitbit / Pixel Watch', label: 'Fitbit / Pixel' },
+                      { id: 'Montre Enfant 4G/GPS', label: 'Enfant 4G' },
+                    ] as Array<{ id: WatchWifiFilter; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setWatchWifiFilter(opt.id)}
+                      className={`min-h-[38px] rounded-lg px-2 text-[11px] font-semibold transition-colors whitespace-nowrap truncate ${
+                        watchWifiFilter === opt.id
+                          ? 'bg-slate-900 dark:bg-teal-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
                   ))}
                 </div>
-              )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={wifiDeviceNameInput}
+                    onChange={(e) => setWifiDeviceNameInput(e.target.value)}
+                    placeholder="Nom (ex. Montre de Papa)"
+                    className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                  />
+                  <input
+                    type="text"
+                    value={wifiHostInput}
+                    onChange={(e) => setWifiHostInput(e.target.value)}
+                    placeholder="Adresse Wi-Fi (optionnel)"
+                    className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={wifiScanning}
+                    onClick={() => void handleWifiScan()}
+                    className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 px-4 text-xs font-bold text-white transition-colors active:scale-[0.99] whitespace-nowrap"
+                  >
+                    {wifiScanning ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Wifi className="h-4 w-4" />
+                    )}
+                    <span>
+                      {wifiScanning
+                        ? 'Recherche en cours…'
+                        : 'Rechercher des montres en Wi-Fi'}
+                    </span>
+                  </button>
+                  {wifiHostInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pairWifiDevice(
+                          wifiDeviceNameInput,
+                          wifiHostInput,
+                          watchWifiFilter === 'all' ? undefined : watchWifiFilter,
+                        );
+                        setWifiHostInput('');
+                        setWifiDeviceNameInput('');
+                      }}
+                      className="flex min-h-[46px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-3.5 text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>Associer</span>
+                    </button>
+                  )}
+                </div>
+
+                {wifiResults.length > 0 && (() => {
+                  const reachable = wifiResults.filter((r) => r.status !== 'unreachable');
+                  const unreachable = wifiResults.filter((r) => r.status === 'unreachable');
+                  const displayed = showUnreachableWifi
+                    ? wifiResults
+                    : reachable.length > 0
+                      ? reachable
+                      : wifiResults;
+
+                  return (
+                    <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-3">
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                        <span>
+                          {reachable.length > 0
+                            ? `${reachable.length} montre(s) détectée(s)`
+                            : 'Choisissez votre montre à associer'}
+                        </span>
+                        {reachable.length > 0 && unreachable.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowUnreachableWifi((v) => !v)}
+                            className="font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+                          >
+                            {showUnreachableWifi
+                              ? 'Masquer autres marques'
+                              : `Voir toutes (${wifiResults.length})`}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {displayed.map((res) => (
+                          <div
+                            key={res.id + res.target}
+                            className="flex items-center justify-between gap-2 py-2.5"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {res.label}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                <span
+                                  className={
+                                    res.status === 'reachable'
+                                      ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                                      : ''
+                                  }
+                                >
+                                  {res.status === 'reachable'
+                                    ? `Détectée sur votre Wi-Fi`
+                                    : 'Compatible · Association directe'}
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                pairWifiDevice(
+                                  wifiDeviceNameInput.trim() || res.detectedName || res.label,
+                                  res.target,
+                                  res.detectedPlatform ??
+                                    (watchWifiFilter === 'all' ? 'Wear OS' : watchWifiFilter),
+                                )
+                              }
+                              className="min-h-[40px] shrink-0 rounded-xl border border-teal-700/25 dark:border-teal-500/30 bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/60 px-3.5 text-xs font-bold text-teal-800 dark:text-teal-300 whitespace-nowrap"
+                            >
+                              Associer
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+          </div>
+
+          {/* Paired Devices List */}
+          <div className="space-y-1 border-t border-slate-200 dark:border-slate-800 pt-4">
+            <div className="mb-1 flex items-center justify-between">
+              <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                Mes appareils associés
+              </h3>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {devices.filter((d) => d.connected).length} actif(s) / {devices.length}
+              </span>
+            </div>
+
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {devices.map((d) => {
+                const isCapKidBle = d.platform === 'BLE CapKid';
+                const isWifiTransport = d.transport === 'Wi-Fi' || d.platform === 'Wi-Fi CapKid';
+                const transportLabel = isCapKidBle
+                  ? 'Bluetooth CapKid'
+                  : isWifiTransport
+                    ? 'Wi-Fi'
+                    : d.platform;
+
+                return (
+                  <div key={d.id} className="flex items-center justify-between gap-2.5 py-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        {isCapKidBle ? (
+                          <Bluetooth className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                        ) : isWifiTransport ? (
+                          <Wifi className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                        ) : (
+                          <Watch className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {d.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                          {transportLabel} · Batterie {d.batteryPct}%
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleDeviceConnection(d.id)}
+                        className={`flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold ${
+                          d.connected
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {d.connected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                        <span>{d.connected ? 'Actif' : 'En pause'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removePairedDevice(d.id)}
+                        aria-label={`Dissocier ${d.name}`}
+                        className="flex h-[38px] w-[38px] items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            {devices.map((d) => {
-              const isEditingSdk = editingSdkDeviceId === d.id;
-              return (
-                <div
-                  key={d.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 px-2.5 py-2 space-y-1.5"
+          {/* Simple Manual Quick-Add */}
+          <details className="border-t border-slate-200 dark:border-slate-800 pt-3">
+            <summary className="cursor-pointer list-none text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline">
+              + Ajouter une montre ou un appareil manuellement
+            </summary>
+            <div className="mt-2.5 space-y-2">
+              <select
+                value={selectedPresetIdx}
+                onChange={(e) => setSelectedPresetIdx(Number(e.target.value))}
+                className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100"
+              >
+                {DEVICE_PRESETS.map((p, idx) => (
+                  <option key={p.label} value={idx}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newDeviceName}
+                  onChange={(e) => setNewDeviceName(e.target.value)}
+                  placeholder="Nom (ex. Montre de Maman)"
+                  className="flex-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-medium text-slate-900 dark:text-slate-100"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddDevice}
+                  className="flex min-h-[42px] items-center gap-1 rounded-xl bg-teal-700 hover:bg-teal-800 px-3.5 text-xs font-bold text-white whitespace-nowrap"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {d.name}
-                      </div>
-                      <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
-                        {d.transport ?? (d.platform === 'Wi-Fi CapKid' ? 'Wi-Fi' : 'BLE')} · {d.platform} ·{' '}
-                        {d.addressOrEndpoint ? `${d.addressOrEndpoint} · ` : ''}
-                        {d.batteryPct}%
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {d.sdkConfig && d.platform !== 'BLE CapKid' && (
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Ajouter</span>
+                </button>
+              </div>
+            </div>
+          </details>
+
+          {/* Collapsed Developer / Firmware Settings (hidden from everyday parents) */}
+          <details className="border-t border-slate-100 dark:border-slate-800/80 pt-2.5">
+            <summary className="cursor-pointer list-none text-[11px] font-medium text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300">
+              Options techniques avancées (Développeur · UUID &amp; SDK)
+            </summary>
+            <div className="mt-3 space-y-3">
+              {devices
+                .filter((d) => d.sdkConfig && d.platform !== 'BLE CapKid')
+                .map((d) => {
+                  const isEditingSdk = editingSdkDeviceId === d.id;
+                  return (
+                    <div
+                      key={`sdk_${d.id}`}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 p-2.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
+                          {d.name} ({d.platform})
+                        </span>
                         <button
                           type="button"
                           onClick={() => {
                             setEditingSdkDeviceId(isEditingSdk ? null : d.id);
                             setSdkAppIdDraft(d.sdkConfig?.appId ?? '');
                           }}
-                          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[10px] font-bold text-slate-700 dark:text-slate-200"
+                          className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10px] font-bold text-slate-600 dark:text-slate-300"
                         >
-                          SDK
+                          {isEditingSdk ? 'Fermer' : 'App ID'}
                         </button>
+                      </div>
+                      {isEditingSdk && d.sdkConfig && (
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={sdkAppIdDraft}
+                            onChange={(e) => setSdkAppIdDraft(e.target.value)}
+                            placeholder="App ID / Bundle / Connect IQ UUID"
+                            className="flex-1 min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 font-mono text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateDeviceSdk(d.id, { ...d.sdkConfig!, appId: sdkAppIdDraft.trim() || d.sdkConfig!.appId });
+                              setEditingSdkDeviceId(null);
+                            }}
+                            className="rounded-lg bg-teal-700 px-2.5 text-[11px] font-bold text-white"
+                          >
+                            OK
+                          </button>
+                        </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => toggleDeviceConnection(d.id)}
-                        className={`flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[10.5px] font-bold ${
-                          d.connected
-                            ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400'
-                            : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {d.connected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-                        <span>{d.connected ? 'Actif' : 'Hors ligne'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removePairedDevice(d.id)}
-                        aria-label={`Dissocier ${d.name}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
                     </div>
+                  );
+                })}
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                  Identifiants BLE (Firmware CapKid)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetBleUuids();
+                    setUuidDrafts(useCapKidStore.getState().bleUuids);
+                  }}
+                  className="text-[10.5px] font-semibold text-slate-500 hover:text-orange-600"
+                >
+                  Réinitialiser
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                {(
+                  [
+                    { key: 'timerService', label: 'Service Minuteur' },
+                    { key: 'timerSetSeconds', label: 'TIMER_SET_SECONDS' },
+                    { key: 'timerControl', label: 'TIMER_CONTROL' },
+                    { key: 'telemetry', label: 'TELEMETRY' },
+                    { key: 'buzzerControl', label: 'BUZZER_CONTROL' },
+                    { key: 'braceletService', label: 'Service Bracelet' },
+                    { key: 'hapticTrigger', label: 'HAPTIC_TRIGGER' },
+                    { key: 'buttonAck', label: 'BUTTON_ACK' },
+                  ] as Array<{ key: keyof BleUuidConfig; label: string }>
+                ).map((item) => (
+                  <div key={item.key} className="space-y-0.5">
+                    <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                      {item.label}
+                    </label>
+                    <input
+                      type="text"
+                      value={uuidDrafts[item.key]}
+                      onChange={(e) =>
+                        setUuidDrafts((prev) => ({ ...prev, [item.key]: e.target.value }))
+                      }
+                      className="w-full min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 font-mono text-[10.5px] text-slate-900 dark:text-slate-100"
+                    />
                   </div>
+                ))}
+              </div>
 
-                  {isEditingSdk && d.sdkConfig && (
-                    <div className="border-t border-slate-200 dark:border-slate-700 pt-2 space-y-1.5">
-                      <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                        Transport : <span className="font-mono">{d.sdkConfig.transport}</span>
-                      </div>
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          value={sdkAppIdDraft}
-                          onChange={(e) => setSdkAppIdDraft(e.target.value)}
-                          placeholder="App ID / Bundle / Connect IQ UUID"
-                          className="flex-1 min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 font-mono text-[11px]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            updateDeviceSdk(d.id, { ...d.sdkConfig!, appId: sdkAppIdDraft.trim() || d.sdkConfig!.appId });
-                            setEditingSdkDeviceId(null);
-                          }}
-                          className="rounded-lg bg-teal-700 px-2.5 text-[11px] font-bold text-white"
-                        >
-                          OK
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-2.5">
-            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Associer une montre (SDK dédié) ou équipement CapKid
-            </label>
-            <select
-              value={selectedPresetIdx}
-              onChange={(e) => setSelectedPresetIdx(Number(e.target.value))}
-              className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100"
-            >
-              {DEVICE_PRESETS.map((p, idx) => (
-                <option key={p.label} value={idx}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={newDeviceName}
-                onChange={(e) => setNewDeviceName(e.target.value)}
-                placeholder="Nom (ex. Fitbit Versa)"
-                className="flex-1 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-medium text-slate-900 dark:text-slate-100"
-              />
-              <button
-                type="button"
-                onClick={handleAddDevice}
-                className="flex min-h-[40px] items-center gap-1 rounded-xl bg-teal-700 hover:bg-teal-800 px-3 text-xs font-bold text-white whitespace-nowrap"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Ajouter</span>
-              </button>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => updateBleUuids(uuidDrafts)}
+                  className="min-h-[36px] rounded-lg bg-orange-600 hover:bg-orange-700 px-3 text-[11px] font-bold text-white"
+                >
+                  Enregistrer
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleCopyCode(
+                      BleManagerService.generateDartBleUuidsFile(bleUuids),
+                      'ble_uuids.dart',
+                    )
+                  }
+                  className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-[11px] font-semibold"
+                >
+                  <Copy className="h-3 w-3" />
+                  <span>ble_uuids.dart</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleCopyCode(
+                      BleManagerService.generateFirmwareHeaderFile(bleUuids),
+                      'capkid_ble_uuids.h',
+                    )
+                  }
+                  className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-[11px] font-semibold"
+                >
+                  <Copy className="h-3 w-3" />
+                  <span>.h Firmware</span>
+                </button>
+              </div>
             </div>
-          </div>
-
-          {/* Firmware BLE UUID Alignment */}
-          <div className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                Alignement UUID BLE (Firmware nRF52840)
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  resetBleUuids();
-                  setUuidDrafts(useCapKidStore.getState().bleUuids);
-                }}
-                className="text-[10.5px] font-semibold text-slate-500 hover:text-orange-600"
-              >
-                Réinitialiser
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              {(
-                [
-                  { key: 'timerService', label: 'Service Minuteur' },
-                  { key: 'timerSetSeconds', label: 'TIMER_SET_SECONDS' },
-                  { key: 'timerControl', label: 'TIMER_CONTROL' },
-                  { key: 'telemetry', label: 'TELEMETRY (INA219)' },
-                  { key: 'buzzerControl', label: 'BUZZER_CONTROL (Piézo)' },
-                  { key: 'braceletService', label: 'Service Bracelet' },
-                  { key: 'hapticTrigger', label: 'HAPTIC_TRIGGER' },
-                  { key: 'buttonAck', label: 'BUTTON_ACK (KRS0611)' },
-                ] as Array<{ key: keyof BleUuidConfig; label: string }>
-              ).map((item) => (
-                <div key={item.key} className="space-y-0.5">
-                  <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                    {item.label}
-                  </label>
-                  <input
-                    type="text"
-                    value={uuidDrafts[item.key]}
-                    onChange={(e) =>
-                      setUuidDrafts((prev) => ({ ...prev, [item.key]: e.target.value }))
-                    }
-                    className="w-full min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 font-mono text-[10.5px] text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              <button
-                type="button"
-                onClick={() => updateBleUuids(uuidDrafts)}
-                className="min-h-[36px] rounded-lg bg-orange-600 hover:bg-orange-700 px-3 text-[11px] font-bold text-white"
-              >
-                Enregistrer UUIDs
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void handleCopyCode(
-                    BleManagerService.generateDartBleUuidsFile(bleUuids),
-                    'ble_uuids.dart',
-                  )
-                }
-                className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-[11px] font-semibold"
-              >
-                <Copy className="h-3 w-3" />
-                <span>ble_uuids.dart</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void handleCopyCode(
-                    BleManagerService.generateFirmwareHeaderFile(bleUuids),
-                    'capkid_ble_uuids.h',
-                  )
-                }
-                className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-[11px] font-semibold"
-              >
-                <Copy className="h-3 w-3" />
-                <span>.h Firmware</span>
-              </button>
-            </div>
-          </div>
+          </details>
         </div>
       </details>
 

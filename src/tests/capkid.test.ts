@@ -1,9 +1,20 @@
+import crypto from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialCapKidData, DEFAULT_BLE_UUIDS } from '../data/schoolHolidays.ts';
+import {
+  validatePushNotificationBody,
+  validatePushRegistrationBody,
+  verifyFirebaseIdTokenWithCerts,
+} from '../server/pushSecurity.ts';
 import { AuthService, MAX_PARENT_PIN_ATTEMPTS } from '../services/AuthService.ts';
 import { BleManagerService } from '../services/BleManagerService.ts';
 import { DeviceDiscoveryService } from '../services/DeviceDiscoveryService.ts';
+import {
+  isSafeImageDataUrl,
+  sanitizeSyncPayload,
+  sanitizeWifiProbeInput,
+} from '../services/SecuritySanitizer.ts';
 import { StorageService } from '../services/StorageService.ts';
 import { WatchNotificationService } from '../services/WatchNotificationService.ts';
 import type { UserProfile } from '../types/capkid.ts';
@@ -168,6 +179,12 @@ test('BleManagerService infers watch/hardware platform and DeviceDiscoveryServic
 
   const emptyProbe = await DeviceDiscoveryService.probeWifiTarget('   ');
   assert.equal(emptyProbe.status, 'unreachable');
+
+  assert.equal(DeviceDiscoveryService.inferWifiWatchPlatform('apple-watch.local'), 'watchOS');
+  assert.equal(DeviceDiscoveryService.inferWifiWatchPlatform('Galaxy Watch 6'), 'Wear OS');
+  assert.equal(DeviceDiscoveryService.inferWifiWatchPlatform('Garmin Fenix 7'), 'Garmin');
+  assert.equal(DeviceDiscoveryService.inferWifiWatchPlatform('Pixel Watch 3'), 'Fitbit / Pixel Watch');
+  assert.equal(DeviceDiscoveryService.inferWifiWatchPlatform('montre-enfant.local'), 'Montre Enfant 4G/GPS');
 });
 
 test('AuthService requires OAuth on first install and rejects biometric unlock when device WebAuthn credential is not linked', async () => {
@@ -225,4 +242,129 @@ test('AuthService generates unique Firestore-safe personal family IDs instead of
   assert.match(famA, /^[a-zA-Z0-9_-]+$/);
   assert.notEqual(famA, 'famille-capkid-demo');
   assert.notEqual(famA, famB);
+});
+
+test('Routine steps include kidId association per child account', () => {
+  const data = createInitialCapKidData();
+  assert.ok(data.routines.matin.length > 0);
+  assert.ok(data.routines.matin.every((step) => step.kidId === 'kid1'));
+});
+
+test('Security: SecuritySanitizer blocks SVG/HTML/JS URIs, external cleartext HTTP targets, and malformed sync payloads', () => {
+  assert.equal(
+    isSafeImageDataUrl('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk'),
+    true,
+  );
+  assert.equal(isSafeImageDataUrl('data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+'), false);
+  assert.equal(isSafeImageDataUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeImageDataUrl('data:text/html,<script>alert(1)</script>'), false);
+
+  assert.equal(sanitizeWifiProbeInput('javascript:alert(1)').valid, false);
+  assert.equal(sanitizeWifiProbeInput('http://user:pass@192.168.1.50').valid, false);
+  assert.equal(sanitizeWifiProbeInput('http://169.254.169.254/latest/meta-data/').valid, false);
+  assert.equal(sanitizeWifiProbeInput('192.168.1.50').valid, true);
+  assert.equal(sanitizeWifiProbeInput('apple-watch.local').valid, true);
+
+  const validSnapshot = createInitialCapKidData();
+  validSnapshot.inbox.push({
+    id: 'inb_xss',
+    type: 'Document',
+    text: 'Test doc',
+    timestamp: '10:00',
+    filePreviewUrl: 'data:image/svg+xml;base64,PHN2Zz4=',
+    read: false,
+  });
+  const cleaned = sanitizeSyncPayload(validSnapshot);
+  assert.ok(cleaned);
+  assert.equal(cleaned.inbox[0].filePreviewUrl, undefined);
+  assert.equal(sanitizeSyncPayload({ activeProfileId: 'maman' }), null);
+});
+
+test('Security: pushSecurity verifies RS256 Firebase JWT signatures and enforces push payload constraints', () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+
+  const now = Math.floor(Date.now() / 1000);
+  const signJwt = (headerObj: Record<string, unknown>, payloadObj: Record<string, unknown>) => {
+    const h = Buffer.from(JSON.stringify(headerObj)).toString('base64url');
+    const p = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(`${h}.${p}`);
+    signer.end();
+    const sig = signer.sign(privateKey).toString('base64url');
+    return `${h}.${p}.${sig}`;
+  };
+
+  const projectId = 'gen-lang-client-0553751297';
+  const certs = { 'test-kid-1': publicKey };
+
+  const validJwt = signJwt(
+    { alg: 'RS256', kid: 'test-kid-1' },
+    {
+      aud: projectId,
+      iss: `https://securetoken.google.com/${projectId}`,
+      sub: 'user_abc_123',
+      email: 'parent@capkid.fr',
+      email_verified: true,
+      iat: now - 10,
+      auth_time: now - 10,
+      exp: now + 3600,
+    },
+  );
+  const okRes = verifyFirebaseIdTokenWithCerts(validJwt, projectId, certs, now);
+  assert.equal(okRes.valid, true);
+  assert.equal(okRes.uid, 'user_abc_123');
+  assert.equal(okRes.emailVerified, true);
+
+  const expiredJwt = signJwt(
+    { alg: 'RS256', kid: 'test-kid-1' },
+    {
+      aud: projectId,
+      iss: `https://securetoken.google.com/${projectId}`,
+      sub: 'user_abc_123',
+      iat: now - 4000,
+      auth_time: now - 4000,
+      exp: now - 5,
+    },
+  );
+  assert.equal(verifyFirebaseIdTokenWithCerts(expiredJwt, projectId, certs, now).valid, false);
+
+  const wrongAudJwt = signJwt(
+    { alg: 'RS256', kid: 'test-kid-1' },
+    {
+      aud: 'other-project',
+      iss: `https://securetoken.google.com/${projectId}`,
+      sub: 'user_abc_123',
+      iat: now - 10,
+      auth_time: now - 10,
+      exp: now + 3600,
+    },
+  );
+  assert.equal(verifyFirebaseIdTokenWithCerts(wrongAudJwt, projectId, certs, now).valid, false);
+
+  assert.equal(
+    validatePushRegistrationBody({ familyId: 'famille-capkid-demo', role: 'maman' }).ok,
+    false,
+  );
+  assert.equal(
+    validatePushRegistrationBody({ familyId: '../etc/passwd', role: 'maman' }).ok,
+    false,
+  );
+  assert.equal(
+    validatePushRegistrationBody({ familyId: 'famille-7vNn2a', role: 'maman' }).ok,
+    true,
+  );
+
+  const redacted = validatePushNotificationBody({
+    familyId: 'famille-7vNn2a',
+    title: 'Rendez-vous orthophonie',
+    body: 'À 17h15 avec Léo',
+    privacyLevel: 'prive',
+  });
+  assert.equal(redacted.ok, true);
+  assert.equal(redacted.data?.title, 'Rappel CapKid');
+  assert.equal(redacted.data?.body, '');
 });

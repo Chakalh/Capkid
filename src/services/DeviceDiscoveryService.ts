@@ -1,4 +1,5 @@
 import type { WatchPlatform } from '../types/capkid';
+import { sanitizeWifiProbeInput } from './SecuritySanitizer.ts';
 
 export interface NetworkConnectionStatus {
   online: boolean;
@@ -6,6 +7,15 @@ export interface NetworkConnectionStatus {
   effectiveType?: string;
   downlinkMbps?: number;
   isLikelyWifi: boolean;
+}
+
+export type WatchWifiFilter = 'all' | WatchPlatform;
+
+export interface WifiWatchTarget {
+  label: string;
+  host: string;
+  platform: WatchPlatform;
+  ecosystemNote: string;
 }
 
 export interface WifiProbeResult {
@@ -17,51 +27,107 @@ export interface WifiProbeResult {
   latencyMs?: number;
   detectedName?: string;
   detectedPlatform?: WatchPlatform;
+  ecosystemNote?: string;
   batteryPct?: number;
   detail: string;
 }
 
-export const DEFAULT_WIFI_PROBE_TARGETS: Array<{
-  label: string;
-  host: string;
-  platform: WatchPlatform;
-}> = [
-  { label: 'Minuteur CapKid (mDNS)', host: 'capkid-timer.local', platform: 'Wi-Fi CapKid' },
-  { label: 'Bracelet / Hub CapKid (mDNS)', host: 'capkid-bracelet.local', platform: 'Wi-Fi CapKid' },
-  { label: 'Passerelle CapKid (SoftAP)', host: '192.168.4.1', platform: 'Wi-Fi CapKid' },
-  { label: 'CapKid Localhost / Relais', host: 'capkid.local', platform: 'Wi-Fi CapKid' },
+export const DEFAULT_WIFI_WATCH_TARGETS: WifiWatchTarget[] = [
+  {
+    label: 'Apple Watch (watchOS)',
+    host: 'apple-watch.local',
+    platform: 'watchOS',
+    ecosystemNote: 'Relais Wi-Fi & APNs WatchConnectivity',
+  },
+  {
+    label: 'Samsung Galaxy Watch (Wear OS)',
+    host: 'galaxy-watch.local',
+    platform: 'Wear OS',
+    ecosystemNote: 'Wear OS Companion / DataLayer Wi-Fi',
+  },
+  {
+    label: 'Montre Wear OS / Android',
+    host: 'wearos-watch.local',
+    platform: 'Wear OS',
+    ecosystemNote: 'Google Wear OS / TicWatch / Oppo / Xiaomi',
+  },
+  {
+    label: 'Garmin (Connect IQ)',
+    host: 'garmin-watch.local',
+    platform: 'Garmin',
+    ecosystemNote: 'Garmin Wi-Fi Sync & Connect IQ Mobile',
+  },
+  {
+    label: 'Fitbit / Google Pixel Watch',
+    host: 'fitbit-watch.local',
+    platform: 'Fitbit / Pixel Watch',
+    ecosystemNote: 'Fitbit Companion & Pixel Watch Wi-Fi',
+  },
+  {
+    label: 'Montre Enfant 4G / GPS',
+    host: 'montre-enfant.local',
+    platform: 'Montre Enfant 4G/GPS',
+    ecosystemNote: 'Relais Wi-Fi / 4G sécurisé enfant',
+  },
 ];
 
+export const DEFAULT_WIFI_PROBE_TARGETS = DEFAULT_WIFI_WATCH_TARGETS;
+
+export function inferWifiWatchPlatform(
+  input: string,
+  fallback: WatchPlatform = 'Wear OS',
+): WatchPlatform {
+  const lower = input.toLowerCase();
+  if (lower.includes('apple') || lower.includes('watchos') || lower.includes('iwatch')) {
+    return 'watchOS';
+  }
+  if (
+    lower.includes('garmin') ||
+    lower.includes('fenix') ||
+    lower.includes('forerunner') ||
+    lower.includes('venu')
+  ) {
+    return 'Garmin';
+  }
+  if (
+    lower.includes('fitbit') ||
+    lower.includes('pixel') ||
+    lower.includes('versa') ||
+    lower.includes('sense')
+  ) {
+    return 'Fitbit / Pixel Watch';
+  }
+  if (
+    lower.includes('galaxy') ||
+    lower.includes('wear') ||
+    lower.includes('ticwatch') ||
+    lower.includes('xiaomi') ||
+    lower.includes('huawei') ||
+    lower.includes('oppo') ||
+    lower.includes('amazfit')
+  ) {
+    return 'Wear OS';
+  }
+  if (lower.includes('enfant') || lower.includes('kid') || lower.includes('4g') || lower.includes('gps')) {
+    return 'Montre Enfant 4G/GPS';
+  }
+  if (lower.includes('capkid') || lower.includes('192.168.4.1')) {
+    return 'Wi-Fi CapKid';
+  }
+  return fallback;
+}
+
 function normalizeProbeUrl(rawInput: string): { displayTarget: string; urls: string[] } {
-  const trimmed = rawInput.trim();
-  if (!trimmed) {
-    return { displayTarget: '', urls: [] };
-  }
-  if (/^https?:\/\//i.test(trimmed)) {
-    const clean = trimmed.replace(/\/+$/, '');
-    return { displayTarget: clean, urls: [clean] };
-  }
-
-  const cleanHost = trimmed.replace(/\/+$/, '');
-  const isHttpsPage =
-    typeof window !== 'undefined' && window.location.protocol === 'https:';
-
-  // On HTTPS pages, try HTTPS first for LAN hosts, then HTTP fallback probe
-  if (isHttpsPage) {
-    return {
-      displayTarget: cleanHost,
-      urls: [`https://${cleanHost}`, `http://${cleanHost}`],
-    };
-  }
+  const sanitized = sanitizeWifiProbeInput(rawInput);
   return {
-    displayTarget: cleanHost,
-    urls: [`http://${cleanHost}`, `https://${cleanHost}`],
+    displayTarget: sanitized.displayTarget,
+    urls: sanitized.urls,
   };
 }
 
 async function probeSingleUrl(
   url: string,
-  timeoutMs = 1800,
+  timeoutMs = 1500,
 ): Promise<{
   ok: boolean;
   latencyMs: number;
@@ -98,7 +164,6 @@ async function probeSingleUrl(
     }
     return { ok: true, latencyMs };
   } catch {
-    // Fallback root ping in no-cors mode to detect live HTTP/HTTPS listeners on LAN
     const fallbackController = new AbortController();
     const fallbackTimer = setTimeout(() => fallbackController.abort(), timeoutMs);
     try {
@@ -128,6 +193,8 @@ async function probeSingleUrl(
 }
 
 export const DeviceDiscoveryService = {
+  inferWifiWatchPlatform,
+
   getNetworkConnectionStatus(): NetworkConnectionStatus {
     const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
     if (typeof navigator === 'undefined') {
@@ -141,9 +208,9 @@ export const DeviceDiscoveryService = {
       };
     };
     const conn = nav.connection;
-    const rawType = conn?.type || (online ? 'reseau-actif' : 'offline');
+    const rawType = conn?.type || (online ? 'wi-fi / réseau local' : 'hors-ligne');
     const isLikelyWifi =
-      rawType === 'wifi' || rawType === 'ethernet' || rawType === 'reseau-actif';
+      rawType === 'wifi' || rawType === 'ethernet' || rawType === 'wi-fi / réseau local';
 
     return {
       online,
@@ -157,7 +224,8 @@ export const DeviceDiscoveryService = {
   async probeWifiTarget(
     hostOrUrl: string,
     label?: string,
-    fallbackPlatform: WatchPlatform = 'Wi-Fi CapKid',
+    fallbackPlatform: WatchPlatform = 'Wear OS',
+    ecosystemNote?: string,
   ): Promise<WifiProbeResult> {
     const { displayTarget, urls } = normalizeProbeUrl(hostOrUrl);
     if (urls.length === 0) {
@@ -171,6 +239,11 @@ export const DeviceDiscoveryService = {
       };
     }
 
+    const inferredPlatform = inferWifiWatchPlatform(
+      `${label || ''} ${displayTarget}`,
+      fallbackPlatform,
+    );
+
     let sawHttpsBlock = false;
 
     for (const url of urls) {
@@ -183,10 +256,11 @@ export const DeviceDiscoveryService = {
           label: attempt.payload?.name || label || displayTarget,
           status: 'reachable',
           latencyMs: attempt.latencyMs,
-          detectedName: attempt.payload?.name || label || `Appareil Wi-Fi (${displayTarget})`,
-          detectedPlatform: attempt.payload?.platform || fallbackPlatform,
+          detectedName: attempt.payload?.name || label || `Montre Wi-Fi (${displayTarget})`,
+          detectedPlatform: attempt.payload?.platform || inferredPlatform,
+          ecosystemNote,
           batteryPct: attempt.payload?.batteryPct,
-          detail: `Réponse réseau détectée (${attempt.latencyMs} ms) sur ${url}`,
+          detail: `Montre détectée sur le Wi-Fi (${attempt.latencyMs} ms)`,
         };
       }
       if (attempt.blockedByHttps) {
@@ -201,8 +275,11 @@ export const DeviceDiscoveryService = {
         url: urls[urls.length - 1],
         label: label || displayTarget,
         status: 'blocked_https',
+        detectedName: label || displayTarget,
+        detectedPlatform: inferredPlatform,
+        ecosystemNote,
         detail:
-          'Bloqué par sécurité HTTPS (Mixed Content / réseau privé Chrome) ou appareil hors ligne. Vous pouvez tout de même l’associer par son adresse IP.',
+          'Bloqué par sécurité HTTPS navigateur ou montre en veille. Association directe possible.',
       };
     }
 
@@ -212,30 +289,49 @@ export const DeviceDiscoveryService = {
       url: urls[0],
       label: label || displayTarget,
       status: 'unreachable',
-      detail: `Aucune réponse sur ${displayTarget}. Vérifiez que le téléphone et l’appareil sont sur le même Wi-Fi.`,
+      detectedName: label || displayTarget,
+      detectedPlatform: inferredPlatform,
+      ecosystemNote,
+      detail: `Non détectée sur ${displayTarget} — vérifiez le même réseau Wi-Fi.`,
     };
   },
 
-  async scanLocalWifiTargets(customTarget?: string): Promise<WifiProbeResult[]> {
-    const targets: Array<{ label: string; host: string; platform: WatchPlatform }> = [];
-    const trimmedCustom = customTarget?.trim();
+  async scanWifiWatches(options?: {
+    filter?: WatchWifiFilter;
+    customTarget?: string;
+    customPlatform?: WatchPlatform;
+  }): Promise<WifiProbeResult[]> {
+    const filter = options?.filter ?? 'all';
+    const targets: WifiWatchTarget[] = [];
+    const trimmedCustom = options?.customTarget?.trim();
 
     if (trimmedCustom) {
+      const customPlatform =
+        options?.customPlatform ||
+        inferWifiWatchPlatform(trimmedCustom, filter === 'all' ? 'Wear OS' : filter);
       targets.push({
-        label: `Cible ${trimmedCustom}`,
+        label: `Montre ${trimmedCustom}`,
         host: trimmedCustom,
-        platform: 'Wi-Fi CapKid',
+        platform: customPlatform,
+        ecosystemNote: `Cible Wi-Fi personnalisée (${customPlatform})`,
       });
     }
 
-    for (const t of DEFAULT_WIFI_PROBE_TARGETS) {
+    for (const t of DEFAULT_WIFI_WATCH_TARGETS) {
+      if (filter !== 'all' && t.platform !== filter) continue;
       if (!targets.some((existing) => existing.host === t.host)) {
         targets.push(t);
       }
     }
 
     return Promise.all(
-      targets.map((t) => this.probeWifiTarget(t.host, t.label, t.platform)),
+      targets.map((t) =>
+        this.probeWifiTarget(t.host, t.label, t.platform, t.ecosystemNote),
+      ),
     );
+  },
+
+  async scanLocalWifiTargets(customTarget?: string): Promise<WifiProbeResult[]> {
+    return this.scanWifiWatches({ filter: 'all', customTarget });
   },
 };

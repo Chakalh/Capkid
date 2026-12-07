@@ -1,4 +1,5 @@
 import type { CapKidPersistedData } from '../types/capkid';
+import { sanitizeSyncPayload } from './SecuritySanitizer';
 
 const CHANNEL_NAME = 'capkid_realtime_family_sync';
 
@@ -15,8 +16,14 @@ export function createSyncService(onRemoteUpdate: (data: CapKidPersistedData) =>
   if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
     channel = new BroadcastChannel(CHANNEL_NAME);
     channel.onmessage = (event: MessageEvent<SyncMessage>) => {
+      if (event.origin && event.origin !== window.location.origin) {
+        return;
+      }
       if (event.data?.type === 'STATE_SYNC' && event.data.senderId !== senderId) {
-        onRemoteUpdate(event.data.payload);
+        const cleanPayload = sanitizeSyncPayload(event.data.payload);
+        if (cleanPayload) {
+          onRemoteUpdate(cleanPayload);
+        }
       }
     };
   }
