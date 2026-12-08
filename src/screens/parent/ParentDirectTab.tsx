@@ -1,7 +1,24 @@
-import React from 'react';
-import { BellRing, Check, FileText, Pause, Play, RotateCcw, Square, Vibrate, Volume2, VolumeX } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  BellRing,
+  Check,
+  Download,
+  Eye,
+  FileText,
+  Loader2,
+  Lock,
+  Pause,
+  Play,
+  RotateCcw,
+  Square,
+  Trash2,
+  Vibrate,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { GraphicalTimerDial } from '../../components/GraphicalTimerDial';
 import { BUZZER_PATTERN_LABELS } from '../../services/BleManagerService';
+import { DocumentVaultService } from '../../services/DocumentVaultService';
 import { isSafeImageDataUrl } from '../../services/SecuritySanitizer';
 import { useCapKidStore } from '../../store/useCapKidStore';
 import type { BuzzerPattern } from '../../types/capkid';
@@ -10,6 +27,7 @@ export const ParentDirectTab: React.FC = () => {
   const ble = useCapKidStore((s) => s.ble);
   const buzzerConfig = useCapKidStore((s) => s.buzzerConfig);
   const inbox = useCapKidStore((s) => s.inbox);
+  const kids = useCapKidStore((s) => s.kids);
   const setTimerSeconds = useCapKidStore((s) => s.setTimerSeconds);
   const toggleTimerRunning = useCapKidStore((s) => s.toggleTimerRunning);
   const resetTimerZero = useCapKidStore((s) => s.resetTimerZero);
@@ -19,6 +37,47 @@ export const ParentDirectTab: React.FC = () => {
   const stopTimerBuzzer = useCapKidStore((s) => s.stopTimerBuzzer);
   const triggerHapticTest = useCapKidStore((s) => s.triggerHapticTest);
   const markInboxItemRead = useCapKidStore((s) => s.markInboxItemRead);
+  const deleteInboxDocument = useCapKidStore((s) => s.deleteInboxDocument);
+  const setParentTab = useCapKidStore((s) => s.setParentTab);
+  const setSelectedDocKidId = useCapKidStore((s) => s.setSelectedDocKidId);
+  const showToast = useCapKidStore((s) => s.showToast);
+
+  const [loadingDocId, setLoadingDocId] = useState<string | null>(null);
+  const [blobPreviews, setBlobPreviews] = useState<Record<string, { url: string; mimeType: string }>>({});
+
+  useEffect(() => {
+    return () => {
+      Object.values(blobPreviews).forEach((entry) => URL.revokeObjectURL(entry.url));
+    };
+  }, [blobPreviews]);
+
+  const handleOpenSignedDoc = async (docId: string, fileName?: string, download = false) => {
+    setLoadingDocId(docId);
+    try {
+      const res = await DocumentVaultService.fetchSignedBlobUrl(docId);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      if (download || res.mimeType === 'application/pdf') {
+        const link = document.createElement('a');
+        link.href = res.blobUrl;
+        link.download = fileName || 'document-capkid';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(res.blobUrl), 3000);
+        showToast('Document téléchargé via lien signé (60s)');
+      } else {
+        setBlobPreviews((prev) => {
+          if (prev[docId]) URL.revokeObjectURL(prev[docId].url);
+          return { ...prev, [docId]: { url: res.blobUrl, mimeType: res.mimeType } };
+        });
+      }
+    } finally {
+      setLoadingDocId(null);
+    }
+  };
 
   return (
     <div className="space-y-3">
@@ -233,9 +292,21 @@ export const ParentDirectTab: React.FC = () => {
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
             Boîte de réception Enfant
           </h3>
-          <span className="font-mono text-xs font-bold text-sky-600 dark:text-sky-400 tabular-nums">
-            {inbox.filter((i) => !i.read).length} non lu(s)
-          </span>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedDocKidId('all');
+                setParentTab('docs');
+              }}
+              className="text-[11px] font-bold text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap"
+            >
+              Docs par enfant →
+            </button>
+            <span className="font-mono text-xs font-bold text-sky-600 dark:text-sky-400 tabular-nums">
+              {inbox.filter((i) => !i.read).length} non lu(s)
+            </span>
+          </div>
         </div>
 
         <div className="space-y-2">
@@ -244,57 +315,128 @@ export const ParentDirectTab: React.FC = () => {
               Aucune note, message ou document reçu pour le moment.
             </p>
           ) : (
-            inbox.map((item) => (
-              <div
-                key={item.id}
-                className={`rounded-xl border p-2.5 transition-colors ${
-                  item.read
-                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
-                    : 'border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-700 dark:text-sky-400">
-                      <span>{item.type}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                        {item.timestamp}
-                      </span>
-                    </div>
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5 break-words">
-                      {item.text}
-                    </div>
-                    {item.fileName && (
-                      <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
-                        <FileText className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
-                        <span className="truncate">{item.fileName}</span>
-                        {item.fileSize && <span className="font-mono">({item.fileSize})</span>}
+            inbox.map((item) => {
+              const vaultPreview = item.vaultDocId ? blobPreviews[item.vaultDocId] : undefined;
+              const isImage = item.mimeType?.startsWith('image/');
+              return (
+                <div
+                  key={item.id}
+                  className={`rounded-xl border p-2.5 transition-colors ${
+                    item.read
+                      ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                      : 'border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-sky-700 dark:text-sky-400">
+                        <span>{item.type}</span>
+                        {item.kidId && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-slate-700 dark:text-slate-200">
+                              {kids.find((k) => k.id === item.kidId)?.name || 'Enfant'}
+                            </span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                          {item.timestamp}
+                        </span>
+                        {item.vaultDocId && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-teal-700 dark:text-teal-400">
+                            <Lock className="h-2.5 w-2.5" />
+                            <span>Coffre privé</span>
+                          </span>
+                        )}
                       </div>
-                    )}
-                    {isSafeImageDataUrl(item.filePreviewUrl) && (
-                      <img
-                        src={item.filePreviewUrl}
-                        alt={item.fileName || 'Document enfant'}
-                        referrerPolicy="no-referrer"
-                        className="mt-2 max-h-28 rounded-lg border border-slate-200 dark:border-slate-700 object-cover"
-                      />
+                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5 break-words">
+                        {item.text}
+                      </div>
+                      {item.fileName && (
+                        <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
+                          <FileText className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                          <span className="truncate">{item.fileName}</span>
+                          {item.fileSize && <span className="font-mono">({item.fileSize})</span>}
+                        </div>
+                      )}
+
+                      {item.vaultDocId && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          {isImage && (
+                            <button
+                              type="button"
+                              disabled={loadingDocId === item.vaultDocId}
+                              onClick={() =>
+                                void handleOpenSignedDoc(item.vaultDocId!, item.fileName, false)
+                              }
+                              className="flex min-h-[32px] items-center gap-1 rounded-lg border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 px-2.5 text-[11px] font-semibold text-teal-700 dark:text-teal-300"
+                            >
+                              {loadingDocId === item.vaultDocId ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Eye className="h-3 w-3" />
+                              )}
+                              <span>Afficher (lien 60s)</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={loadingDocId === item.vaultDocId}
+                            onClick={() =>
+                              void handleOpenSignedDoc(item.vaultDocId!, item.fileName, true)
+                            }
+                            className="flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                          >
+                            {loadingDocId === item.vaultDocId ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Download className="h-3 w-3" />
+                            )}
+                            <span>Télécharger</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void deleteInboxDocument(item.id, item.vaultDocId)}
+                            className="flex min-h-[32px] items-center gap-1 rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 px-2.5 text-[11px] font-semibold text-red-600 dark:text-red-400"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Supprimer</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {vaultPreview && (
+                        <img
+                          src={vaultPreview.url}
+                          alt={item.fileName || 'Document enfant sécurisé'}
+                          className="mt-2 max-h-32 rounded-lg border border-slate-200 dark:border-slate-700 object-cover"
+                        />
+                      )}
+                      {!vaultPreview && isSafeImageDataUrl(item.filePreviewUrl) && (
+                        <img
+                          src={item.filePreviewUrl}
+                          alt={item.fileName || 'Document enfant'}
+                          referrerPolicy="no-referrer"
+                          className="mt-2 max-h-28 rounded-lg border border-slate-200 dark:border-slate-700 object-cover"
+                        />
+                      )}
+                    </div>
+
+                    {!item.read && (
+                      <button
+                        type="button"
+                        onClick={() => markInboxItemRead(item.id)}
+                        aria-label="Marquer comme lu"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shrink-0"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
                     )}
                   </div>
-
-                  {!item.read && (
-                    <button
-                      type="button"
-                      onClick={() => markInboxItemRead(item.id)}
-                      aria-label="Marquer comme lu"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shrink-0"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                    </button>
-                  )}
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>

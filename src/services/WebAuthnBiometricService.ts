@@ -18,15 +18,12 @@ export interface BiometricAuthResult {
 }
 
 function generateRandomChallenge(byteLength = 32): Uint8Array<ArrayBuffer> {
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+    throw new Error('Générateur cryptographique WebCrypto indisponible sur cet appareil.');
+  }
   const buffer = new ArrayBuffer(byteLength);
   const bytes = new Uint8Array(buffer);
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
+  crypto.getRandomValues(bytes);
   return bytes;
 }
 
@@ -228,9 +225,11 @@ export const WebAuthnBiometricService = {
     }
 
     try {
+      const challengeBytes = generateRandomChallenge(32);
+      const expectedChallengeB64 = toBase64Url(challengeBytes.buffer);
       const assertion = (await navigator.credentials.get({
         publicKey: {
-          challenge: generateRandomChallenge(32),
+          challenge: challengeBytes,
           allowCredentials: [
             {
               id: fromBase64Url(credentialId),
@@ -247,6 +246,36 @@ export const WebAuthnBiometricService = {
         return {
           success: false,
           reason: `Échec de vérification ${methodLabel} sur l’appareil.`,
+        };
+      }
+
+      if (toBase64Url(assertion.rawId) !== credentialId) {
+        return {
+          success: false,
+          reason: 'Identifiant de clé biométrique incompatible avec ce profil.',
+        };
+      }
+
+      const response = assertion.response as AuthenticatorAssertionResponse | undefined;
+      if (!response?.clientDataJSON) {
+        return {
+          success: false,
+          reason: 'Réponse cryptographique WebAuthn incomplète.',
+        };
+      }
+
+      const clientData = JSON.parse(
+        new TextDecoder().decode(response.clientDataJSON),
+      ) as { type?: string; challenge?: string; origin?: string };
+
+      if (
+        clientData.type !== 'webauthn.get' ||
+        clientData.challenge !== expectedChallengeB64 ||
+        (typeof window !== 'undefined' && clientData.origin !== window.location.origin)
+      ) {
+        return {
+          success: false,
+          reason: 'Défi ou origine WebAuthn invalide : vérification biométrique refusée.',
         };
       }
 

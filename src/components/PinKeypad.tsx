@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { Delete, Fingerprint, Loader2, ScanFace } from 'lucide-react';
+import type { AuthVerificationResult } from '../services/AuthService';
 
 interface PinKeypadProps {
   isParent: boolean;
   biometricEnabled?: boolean;
   biometricLinked?: boolean;
-  onSubmitPin: (pin: string) => { success: boolean; reason?: string };
+  disabled?: boolean;
+  onSubmitPin: (pin: string) => Promise<AuthVerificationResult> | AuthVerificationResult;
   onBiometric?: (method: 'Face ID' | 'Touch ID / Empreinte') => Promise<{ success: boolean; reason?: string }> | void;
 }
 
@@ -13,37 +15,44 @@ export const PinKeypad: React.FC<PinKeypadProps> = ({
   isParent,
   biometricEnabled = true,
   biometricLinked = false,
+  disabled = false,
   onSubmitPin,
   onBiometric,
 }) => {
   const [buffer, setBuffer] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [bioLoading, setBioLoading] = useState<'Face ID' | 'Touch ID / Empreinte' | null>(null);
 
-  const handleDigit = (digit: string) => {
-    if (buffer.length >= 4) return;
+  const handleDigit = async (digit: string) => {
+    if (disabled || submitting || buffer.length >= 4) return;
     setErrorMsg(null);
     const next = buffer + digit;
     setBuffer(next);
     if (next.length === 4) {
-      const result = onSubmitPin(next);
-      if (!result.success) {
-        setErrorMsg(result.reason || 'Code PIN incorrect');
-        setTimeout(() => {
-          setBuffer('');
-        }, 360);
+      setSubmitting(true);
+      try {
+        const result = await onSubmitPin(next);
+        if (!result.success) {
+          setErrorMsg(result.reason || 'Code PIN incorrect');
+          setTimeout(() => {
+            setBuffer('');
+          }, 360);
+        }
+      } finally {
+        setSubmitting(false);
       }
     }
   };
 
   const handleBackspace = () => {
-    if (buffer.length === 0) return;
+    if (disabled || submitting || buffer.length === 0) return;
     setErrorMsg(null);
     setBuffer((prev) => prev.slice(0, -1));
   };
 
   const handleBiometricClick = async (method: 'Face ID' | 'Touch ID / Empreinte') => {
-    if (!onBiometric || bioLoading) return;
+    if (disabled || !onBiometric || bioLoading) return;
     setErrorMsg(null);
     setBioLoading(method);
     try {
@@ -67,9 +76,9 @@ export const PinKeypad: React.FC<PinKeypadProps> = ({
           <div className="grid w-full grid-cols-2 gap-2">
             <button
               type="button"
-              disabled={bioLoading !== null}
+              disabled={disabled || bioLoading !== null}
               onClick={() => void handleBiometricClick('Face ID')}
-              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-400 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               {bioLoading === 'Face ID' ? (
                 <Loader2 className="h-4 w-4 animate-spin text-teal-700 dark:text-teal-400" />
@@ -80,9 +89,9 @@ export const PinKeypad: React.FC<PinKeypadProps> = ({
             </button>
             <button
               type="button"
-              disabled={bioLoading !== null}
+              disabled={disabled || bioLoading !== null}
               onClick={() => void handleBiometricClick('Touch ID / Empreinte')}
-              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-400 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               {bioLoading === 'Touch ID / Empreinte' ? (
                 <Loader2 className="h-4 w-4 animate-spin text-teal-700 dark:text-teal-400" />
@@ -129,26 +138,29 @@ export const PinKeypad: React.FC<PinKeypadProps> = ({
           <button
             key={d}
             type="button"
-            onClick={() => handleDigit(d)}
-            className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base font-bold text-slate-900 dark:text-slate-100 hover:bg-orange-50 dark:hover:bg-slate-700 active:scale-95 transition-all tabular-nums"
+            disabled={disabled || submitting}
+            onClick={() => void handleDigit(d)}
+            className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base font-bold text-slate-900 dark:text-slate-100 hover:bg-orange-50 dark:hover:bg-slate-700 active:scale-95 disabled:opacity-45 transition-all tabular-nums"
           >
             {d}
           </button>
         ))}
         <button
           type="button"
+          disabled={disabled || submitting}
           onClick={() => {
             setBuffer('');
             setErrorMsg(null);
           }}
-          className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+          className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-45 whitespace-nowrap"
         >
           Effacer
         </button>
         <button
           type="button"
-          onClick={() => handleDigit('0')}
-          className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base font-bold text-slate-900 dark:text-slate-100 hover:bg-orange-50 dark:hover:bg-slate-700 active:scale-95 transition-all tabular-nums"
+          disabled={disabled || submitting}
+          onClick={() => void handleDigit('0')}
+          className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base font-bold text-slate-900 dark:text-slate-100 hover:bg-orange-50 dark:hover:bg-slate-700 active:scale-95 disabled:opacity-45 transition-all tabular-nums"
         >
           0
         </button>
@@ -156,7 +168,7 @@ export const PinKeypad: React.FC<PinKeypadProps> = ({
           type="button"
           onClick={handleBackspace}
           aria-label="Corriger le dernier chiffre"
-          disabled={buffer.length === 0}
+          disabled={disabled || submitting || buffer.length === 0}
           className="flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-45 transition-colors"
         >
           <Delete className="h-4 w-4" />

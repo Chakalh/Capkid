@@ -1,4 +1,5 @@
 import type { BleUuidConfig, CapKidPersistedData, SchoolHolidayPeriod } from '../types/capkid';
+import { hashPinSync } from '../services/PinCrypto';
 
 export const DEFAULT_BLE_UUIDS: BleUuidConfig = {
   timerService: '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
@@ -71,6 +72,10 @@ export const SCHOOL_HOLIDAYS_2026_2027: SchoolHolidayPeriod[] = [
 ];
 
 export function createInitialCapKidData(): CapKidPersistedData {
+  const mamanSalt = 'capkid-init-maman-salt-v2';
+  const papaSalt = 'capkid-init-papa-salt-v2';
+  const kidSalt = 'capkid-init-kid1-salt-v2';
+
   return {
     parents: {
       maman: {
@@ -78,9 +83,13 @@ export function createInitialCapKidData(): CapKidPersistedData {
         name: 'Maman',
         avatar: '👩',
         firstLoginDone: false,
-        pin: '1234',
+        pin: '',
+        pinSalt: mamanSalt,
+        pinHash: hashPinSync('4829', mamanSalt),
         biometricEnabled: false,
         failedPinAttempts: 0,
+        totalFailedPinAttempts: 0,
+        tempLockedUntilMs: 0,
         pinLockedOut: false,
       },
       papa: {
@@ -88,9 +97,13 @@ export function createInitialCapKidData(): CapKidPersistedData {
         name: 'Papa',
         avatar: '👨',
         firstLoginDone: false,
-        pin: '5678',
+        pin: '',
+        pinSalt: papaSalt,
+        pinHash: hashPinSync('7391', papaSalt),
         biometricEnabled: false,
         failedPinAttempts: 0,
+        totalFailedPinAttempts: 0,
+        tempLockedUntilMs: 0,
         pinLockedOut: false,
       },
     },
@@ -99,7 +112,9 @@ export function createInitialCapKidData(): CapKidPersistedData {
         id: 'kid1',
         name: 'Léo',
         avatar: '🧒',
-        pin: '0000',
+        pin: '',
+        pinSalt: kidSalt,
+        pinHash: hashPinSync('6158', kidSalt),
         createdAt: '2026-09-01',
       },
     ],

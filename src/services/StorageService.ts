@@ -1,6 +1,7 @@
 import { createInitialCapKidData } from '../data/schoolHolidays';
+import { generatePinSalt, hashPinSync } from './PinCrypto';
 import { getDefaultSdkForPlatform } from './WatchNotificationService';
-import type { CapKidPersistedData } from '../types/capkid';
+import type { CapKidPersistedData, ChildAccount, UserProfile } from '../types/capkid';
 
 const STORAGE_KEY = 'capkid_secure_state_v1';
 const SECRET_SALT = 'CapKid-nRF52840-LocalStore';
@@ -13,10 +14,37 @@ function hasLocalStorage(): boolean {
   }
 }
 
-/**
- * Lightweight local obfuscation layer simulating SecureStore / Keychain wrapping
- * for offline-first PINs and family preferences in the web runtime.
- */
+function scrubProfilePin<T extends Pick<UserProfile, 'pin' | 'pinHash' | 'pinSalt'>>(profile: T): T {
+  if (profile.pinHash && profile.pinSalt) {
+    return { ...profile, pin: '' };
+  }
+  if (profile.pin && /^\d{4}$/.test(profile.pin.trim())) {
+    const salt = generatePinSalt();
+    return {
+      ...profile,
+      pin: '',
+      pinSalt: salt,
+      pinHash: hashPinSync(profile.pin.trim(), salt),
+    };
+  }
+  return { ...profile, pin: '' };
+}
+
+export function sanitizeSnapshotForLocalStore(data: CapKidPersistedData): CapKidPersistedData {
+  return {
+    ...data,
+    parents: {
+      maman: scrubProfilePin(data.parents.maman),
+      papa: scrubProfilePin(data.parents.papa),
+    },
+    kids: data.kids.map((k): ChildAccount => scrubProfilePin(k)),
+    // Never persist inline raw document preview payloads when backed by vaultDocId
+    inbox: data.inbox.map((item) =>
+      item.vaultDocId ? { ...item, filePreviewUrl: undefined } : item,
+    ),
+  };
+}
+
 function encodePayload(json: string): string {
   const bytes = new TextEncoder().encode(json);
   const saltBytes = new TextEncoder().encode(SECRET_SALT);
@@ -53,6 +81,7 @@ function decodePayload(encoded: string): string {
 export const StorageService = {
   encodePayload,
   decodePayload,
+  sanitizeSnapshotForLocalStore,
 
   load(): CapKidPersistedData {
     const defaults = createInitialCapKidData();
@@ -73,31 +102,35 @@ export const StorageService = {
           kidId: st.kidId || primaryKidId,
         }));
 
-      return {
+      const mamanMerged: UserProfile = {
+        ...defaults.parents.maman,
+        ...parsed.parents.maman,
+        firstLoginDone: Boolean(
+          parsed.parents.maman?.firstLoginDone &&
+            (parsed.parents.maman?.firebaseUid || parsed.parents.maman?.oauthEmail),
+        ),
+      };
+      const papaMerged: UserProfile = {
+        ...defaults.parents.papa,
+        ...parsed.parents.papa,
+        firstLoginDone: Boolean(
+          parsed.parents.papa?.firstLoginDone &&
+            (parsed.parents.papa?.firebaseUid || parsed.parents.papa?.oauthEmail),
+        ),
+      };
+
+      const merged: CapKidPersistedData = {
         ...defaults,
         ...parsed,
+        kids: (parsed.kids ?? defaults.kids).map((k) => scrubProfilePin(k)),
         routines: {
           matin: normalizeSteps(parsed.routines.matin, defaults.routines.matin),
           apres_ecole: normalizeSteps(parsed.routines.apres_ecole, defaults.routines.apres_ecole),
           soir: normalizeSteps(parsed.routines.soir, defaults.routines.soir),
         },
         parents: {
-          maman: {
-            ...defaults.parents.maman,
-            ...parsed.parents.maman,
-            firstLoginDone: Boolean(
-              parsed.parents.maman?.firstLoginDone &&
-                (parsed.parents.maman?.firebaseUid || parsed.parents.maman?.oauthEmail),
-            ),
-          },
-          papa: {
-            ...defaults.parents.papa,
-            ...parsed.parents.papa,
-            firstLoginDone: Boolean(
-              parsed.parents.papa?.firstLoginDone &&
-                (parsed.parents.papa?.firebaseUid || parsed.parents.papa?.oauthEmail),
-            ),
-          },
+          maman: scrubProfilePin(mamanMerged),
+          papa: scrubProfilePin(papaMerged),
         },
         settings: {
           ...defaults.settings,
@@ -122,6 +155,7 @@ export const StorageService = {
           sdkConfig: d.sdkConfig ?? getDefaultSdkForPlatform(d.platform),
         })),
       };
+      return sanitizeSnapshotForLocalStore(merged);
     } catch {
       return defaults;
     }
@@ -130,7 +164,8 @@ export const StorageService = {
   save(data: CapKidPersistedData): void {
     if (!hasLocalStorage()) return;
     try {
-      const encoded = encodePayload(JSON.stringify(data));
+      const sanitized = sanitizeSnapshotForLocalStore(data);
+      const encoded = encodePayload(JSON.stringify(sanitized));
       window.localStorage.setItem(STORAGE_KEY, encoded);
     } catch {
       // Ignore quota errors in restricted sandboxes

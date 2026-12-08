@@ -1,7 +1,11 @@
-import React from 'react';
-import { AlertCircle, ArrowLeft, Loader2, Lock, ShieldAlert } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertCircle, ArrowLeft, Clock, Loader2, Lock, ShieldAlert } from 'lucide-react';
 import { PinKeypad } from '../../components/PinKeypad';
-import { AuthService, MAX_PARENT_PIN_ATTEMPTS } from '../../services/AuthService';
+import {
+  AuthService,
+  HARD_LOCK_TOTAL_FAILURES,
+  MAX_PARENT_PIN_ATTEMPTS,
+} from '../../services/AuthService';
 import { useCapKidStore } from '../../store/useCapKidStore';
 
 export const PinLockScreen: React.FC = () => {
@@ -15,27 +19,53 @@ export const PinLockScreen: React.FC = () => {
   const unlockWithBiometric = useCapKidStore((s) => s.unlockWithBiometric);
   const unlockLockedOutParentWithOAuth = useCapKidStore((s) => s.unlockLockedOutParentWithOAuth);
 
-  if (!pendingProfileId) return null;
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const isParent = AuthService.isParentProfile(pendingProfileId);
-  const parent = isParent ? parents[pendingProfileId] : null;
-  const kid = !isParent ? kids.find((k) => k.id === pendingProfileId) : null;
+  const parent = isParent && pendingProfileId ? parents[pendingProfileId] : null;
+  const kid = !isParent && pendingProfileId ? kids.find((k) => k.id === pendingProfileId) : null;
 
+  const tempLockedUntilMs = isParent
+    ? (parent?.tempLockedUntilMs ?? 0)
+    : (kid?.tempLockedUntilMs ?? 0);
+  const isTempLocked = Boolean(tempLockedUntilMs > nowMs);
+
+  useEffect(() => {
+    if (!isTempLocked) return;
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isTempLocked]);
+
+  if (!pendingProfileId) return null;
+
+  const totalFailures = parent?.totalFailedPinAttempts ?? parent?.failedPinAttempts ?? 0;
   const isLockedOut = Boolean(
-    isParent && parent && (parent.pinLockedOut || parent.failedPinAttempts >= MAX_PARENT_PIN_ATTEMPTS),
+    isParent && parent && (parent.pinLockedOut || totalFailures >= HARD_LOCK_TOTAL_FAILURES),
   );
-  const remaining = parent
-    ? Math.max(0, MAX_PARENT_PIN_ATTEMPTS - parent.failedPinAttempts)
-    : MAX_PARENT_PIN_ATTEMPTS;
+  const cooldownExpired = Boolean(tempLockedUntilMs > 0 && tempLockedUntilMs <= nowMs);
+  const effectiveConsecutive = cooldownExpired
+    ? 0
+    : isParent
+      ? (parent?.failedPinAttempts ?? 0)
+      : (kid?.failedPinAttempts ?? 0);
+  const remaining = Math.max(0, MAX_PARENT_PIN_ATTEMPTS - effectiveConsecutive);
+
+  const tempRemainSec = isTempLocked ? Math.max(1, Math.ceil((tempLockedUntilMs - nowMs) / 1000)) : 0;
+  const tempMin = Math.floor(tempRemainSec / 60);
+  const tempSec = String(tempRemainSec % 60).padStart(2, '0');
 
   const title = isParent
     ? `Déverrouiller ${parent?.name ?? 'Parent'}`
     : `Espace de ${kid?.name ?? 'Enfant'}`;
   const subtitle = isLockedOut
-    ? 'Profil bloqué après 5 essais PIN incorrects'
-    : isParent
-      ? 'Code PIN à 4 chiffres ou biométrie'
-      : 'Entrez le code PIN verrouillé par vos parents';
+    ? 'Trop d’échecs : reconnexion complète Google ou Apple requise'
+    : isTempLocked
+      ? `Verrouillage temporaire actif (${tempMin}:${tempSec})`
+      : isParent
+        ? 'Code PIN à 4 chiffres ou biométrie'
+        : 'Entrez le code PIN défini par vos parents';
 
   return (
     <div className="flex flex-1 flex-col justify-between overflow-y-auto bg-white dark:bg-slate-900 p-4">
@@ -54,14 +84,28 @@ export const PinLockScreen: React.FC = () => {
             className={`flex items-center gap-1 text-xs font-bold ${
               isLockedOut
                 ? 'text-red-600 dark:text-red-400'
-                : isParent
-                  ? 'text-orange-600 dark:text-orange-400'
-                  : 'text-sky-600 dark:text-sky-400'
+                : isTempLocked
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : isParent
+                    ? 'text-orange-600 dark:text-orange-400'
+                    : 'text-sky-600 dark:text-sky-400'
             }`}
           >
-            {isLockedOut ? <ShieldAlert className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+            {isLockedOut ? (
+              <ShieldAlert className="h-3.5 w-3.5" />
+            ) : isTempLocked ? (
+              <Clock className="h-3.5 w-3.5" />
+            ) : (
+              <Lock className="h-3.5 w-3.5" />
+            )}
             <span>
-              {isLockedOut ? 'OAuth requis' : isParent ? 'Sécurité Parent' : 'Accès Enfant'}
+              {isLockedOut
+                ? 'Reconnexion requise'
+                : isTempLocked
+                  ? 'Pause sécurité'
+                  : isParent
+                    ? 'Sécurité Parent'
+                    : 'Accès Enfant'}
             </span>
           </span>
         </div>
@@ -70,9 +114,9 @@ export const PinLockScreen: React.FC = () => {
           <div className="text-3xl mb-2">{isParent ? parent?.avatar : kid?.avatar ?? '🧒'}</div>
           <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-50">{title}</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>
-          {isParent && !isLockedOut && parent && parent.failedPinAttempts > 0 && (
+          {isParent && !isLockedOut && !isTempLocked && parent && effectiveConsecutive > 0 && (
             <p className="mt-1.5 font-mono text-[11px] font-bold text-orange-600 dark:text-orange-400 tabular-nums">
-              Essais restants avant blocage OAuth : {remaining} / {MAX_PARENT_PIN_ATTEMPTS}
+              Essais restants avant pause 5 min : {remaining} / {MAX_PARENT_PIN_ATTEMPTS}
             </p>
           )}
         </div>
@@ -80,7 +124,7 @@ export const PinLockScreen: React.FC = () => {
         {isLockedOut ? (
           <div className="space-y-3">
             <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-800 dark:text-red-300">
-              Pour des raisons de sécurité, le clavier PIN local et la biométrie sont désactivés après 5 échecs. Confirmez votre identité avec Google ou Apple pour débloquer le profil.
+              Pour protéger le compte, le code PIN et la biométrie sont bloqués après trop de tentatives erronées. Reconnectez-vous avec Google ou Apple pour réinitialiser l’accès.
             </div>
 
             {oauthError && (
@@ -141,13 +185,21 @@ export const PinLockScreen: React.FC = () => {
             </button>
           </div>
         ) : (
-          <PinKeypad
-            isParent={isParent}
-            biometricEnabled={parent?.biometricEnabled}
-            biometricLinked={Boolean(parent?.webAuthnCredentialId)}
-            onSubmitPin={unlockWithPin}
-            onBiometric={(method) => unlockWithBiometric(method)}
-          />
+          <div className="space-y-3">
+            {isTempLocked && (
+              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 p-3 text-center text-xs font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
+                5 essais erronés : nouvel essai autorisé dans {tempMin}:{tempSec}.
+              </div>
+            )}
+            <PinKeypad
+              isParent={isParent}
+              disabled={isTempLocked}
+              biometricEnabled={parent?.biometricEnabled}
+              biometricLinked={Boolean(parent?.webAuthnCredentialId)}
+              onSubmitPin={unlockWithPin}
+              onBiometric={(method) => unlockWithBiometric(method)}
+            />
+          </div>
         )}
       </div>
 
@@ -155,10 +207,10 @@ export const PinLockScreen: React.FC = () => {
         {isLockedOut
           ? parent?.oauthEmail
             ? `Compte attendu : ${parent.oauthEmail}`
-            : 'Vérification Firebase Auth requise'
+            : 'Vérification Google / Apple requise'
           : isParent
-            ? 'Accès protégé · Vérification Google / Apple après 5 erreurs'
-            : 'Code PIN géré depuis les paramètres Parents'}
+            ? 'Pause 5 min après 5 erreurs · Reconnexion OAuth après 10 erreurs'
+            : 'Code PIN chiffré géré depuis les paramètres Parents'}
       </p>
     </div>
   );

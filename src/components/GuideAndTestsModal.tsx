@@ -42,29 +42,35 @@ export const GuideAndTestsModal: React.FC<GuideAndTestsModalProps> = ({ open, on
     const data = createInitialCapKidData();
     const out: TestResult[] = [];
 
-    // Test 1: AuthService PIN, 5-attempt Lockout & OAuth unlock
-    const okPin = AuthService.verifyPin('maman', '1234', data.parents, data.kids);
+    // Test 1: AuthService strong PIN, weak PIN block, 5-attempt cooldown, 10-attempt OAuth lock
+    const okPin = AuthService.verifyPin('maman', '4829', data.parents, data.kids);
     const badPin = AuthService.verifyPin('maman', '9999', data.parents, data.kids);
+    const weakBlocked = AuthService.isWeakPin('1234') && AuthService.isWeakPin('0000');
     let lockedParent = data.parents.maman;
     for (let i = 0; i < 5; i += 1) {
       lockedParent = AuthService.applyFailedPinAttempt(lockedParent);
     }
-    const blockedAfterFive = AuthService.verifyPin(
+    const tempBlocked = AuthService.verifyPin(
       'maman',
-      '1234',
+      '4829',
       { ...data.parents, maman: lockedParent },
       data.kids,
     );
-    const unlocked = AuthService.resetPinLockout(lockedParent);
+    let hardLockedParent = lockedParent;
+    for (let i = 0; i < 5; i += 1) {
+      hardLockedParent = AuthService.applyFailedPinAttempt(hardLockedParent, Date.now() + 6 * 60 * 1000);
+    }
+    const unlocked = AuthService.resetPinLockout(hardLockedParent);
     out.push({
-      name: 'AuthService (PIN + Blocage 5 essais → OAuth)',
+      name: 'AuthService (PIN fort + Blocage 5/10 essais → OAuth)',
       passed:
         okPin.success &&
         !badPin.success &&
-        lockedParent.pinLockedOut &&
-        !blockedAfterFive.success &&
+        weakBlocked &&
+        !tempBlocked.success &&
+        hardLockedParent.pinLockedOut &&
         !unlocked.pinLockedOut,
-      detail: 'PIN valide=OK, 5 échecs consécutifs verrouillent le profil jusqu’à validation OAuth',
+      detail: 'PIN faibles bloqués, pause 5 min après 5 erreurs, reconnexion OAuth obligatoire après 10 erreurs',
     });
 
     // Test 2: StorageService XOR/Base64 roundtrip
@@ -161,6 +167,9 @@ export const GuideAndTestsModal: React.FC<GuideAndTestsModalProps> = ({ open, on
             </h3>
             <pre className="overflow-x-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] text-slate-200 leading-relaxed">
 {`server.ts                            # Express + API Push (/api/notifications/register & /push) + Vite
+capacitor.config.ts                  # Configuration multiplateforme Android & Apple iOS
+scripts/configure-mobile.mjs         # Permissions BLE, Face ID & Notifications Android/iOS
+.github/workflows/build-mobile.yml   # Compilation auto GitHub : PWA + Android APK + Apple iOS IPA
 public/sw-push.js                    # Push Notifications importé dans le Service Worker PWA (Workbox)
 src/
 ├── types/capkid.ts                  # Profils, Verrouillage OAuth 5 essais, BleUuidConfig, WatchSdkConfig
@@ -271,16 +280,16 @@ src/
                   <li><span className="font-mono">BLUETOOTH_SCAN</span> &amp; <span className="font-mono">BLUETOOTH_CONNECT</span> (API 31+)</li>
                   <li><span className="font-mono">ACCESS_FINE_LOCATION</span> (rétrocompatibilité BLE)</li>
                   <li><span className="font-mono">USE_BIOMETRIC</span> &amp; <span className="font-mono">POST_NOTIFICATIONS</span></li>
-                  <li>Build : <span className="font-mono">flutter build appbundle --release</span></li>
+                  <li>GitHub Actions : <span className="font-mono">CapKid-Android.apk</span> (Capacitor + Gradle)</li>
                 </ul>
               </div>
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5">
-                <div className="font-bold text-slate-900 dark:text-slate-100">iOS (Info.plist)</div>
+                <div className="font-bold text-slate-900 dark:text-slate-100">Apple iOS / iPadOS (Info.plist)</div>
                 <ul className="list-disc pl-4 space-y-1 text-[11px]">
-                  <li><span className="font-mono">NSBluetoothAlwaysUsageDescription</span> (BLE arrière-plan)</li>
-                  <li><span className="font-mono">NSFaceIDUsageDescription</span> (Biométrie parents)</li>
+                  <li><span className="font-mono">NSBluetoothAlwaysUsageDescription</span> (BLE minuteur &amp; bracelet)</li>
+                  <li><span className="font-mono">NSFaceIDUsageDescription</span> &amp; <span className="font-mono">NSLocalNetworkUsageDescription</span></li>
                   <li><span className="font-mono">UIBackgroundModes</span> : <span className="font-mono">bluetooth-central</span>, <span className="font-mono">remote-notification</span></li>
-                  <li>Build : <span className="font-mono">flutter build ipa --release</span></li>
+                  <li>GitHub Actions : <span className="font-mono">CapKid-Apple-iOS.ipa</span> (Capacitor + Xcode)</li>
                 </ul>
               </div>
             </div>

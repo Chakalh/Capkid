@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   setDoc,
@@ -359,9 +360,13 @@ export class FirestoreSyncManager {
     const authorizedUids = this.getEffectiveAuthorizedUids(user.uid);
     try {
       if (this.knownInboxIds.has(item.id)) {
-        await updateDoc(docRef, {
+        const updatePayload: Record<string, unknown> = {
           read: item.read,
-        });
+          text: item.text.slice(0, 500),
+        };
+        if (item.kidId) updatePayload.kidId = item.kidId.slice(0, 128);
+        if (item.fileName) updatePayload.fileName = item.fileName.slice(0, 160);
+        await updateDoc(docRef, updatePayload);
       } else {
         const payload: Record<string, unknown> = {
           id: item.id,
@@ -372,14 +377,63 @@ export class FirestoreSyncManager {
           timestamp: item.timestamp.slice(0, 20),
           read: item.read,
         };
+        if (item.kidId) payload.kidId = item.kidId.slice(0, 128);
         if (item.fileName) payload.fileName = item.fileName.slice(0, 160);
         if (item.fileSize) payload.fileSize = item.fileSize.slice(0, 32);
+        if (item.vaultDocId) payload.vaultDocId = item.vaultDocId.slice(0, 128);
+        if (item.mimeType) payload.mimeType = item.mimeType.slice(0, 80);
 
         await setDoc(docRef, payload);
         this.knownInboxIds.add(item.id);
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async removeInboxItem(familyId: string, itemId: string): Promise<void> {
+    const user = auth.currentUser;
+    if (!user || !user.emailVerified) return;
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
+    const path = `families/${cleanFamilyId}/inbox/${itemId}`;
+    try {
+      await deleteDoc(doc(db, 'families', cleanFamilyId, 'inbox', itemId));
+      this.knownInboxIds.delete(itemId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  async deleteFamilyCloudData(familyId: string): Promise<void> {
+    const user = auth.currentUser;
+    if (!user) return;
+    const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
+    this.unsubscribe();
+
+    const subcollections = ['events', 'routines', 'inbox'] as const;
+    for (const sub of subcollections) {
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'families', cleanFamilyId, sub),
+            where('authorizedUids', 'array-contains', user.uid),
+          ),
+        );
+        await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+      } catch {
+        // Continue deleting remaining collections/records for RGPD erasure
+      }
+    }
+
+    try {
+      await deleteDoc(doc(db, 'families', cleanFamilyId));
+    } catch {
+      // Ignore if family doc already removed or absent
+    }
+    try {
+      await deleteDoc(doc(db, 'users', user.uid));
+    } catch {
+      // Ignore if user doc absent
     }
   }
 

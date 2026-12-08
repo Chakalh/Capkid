@@ -29,6 +29,14 @@
   }
 }
 
+.capkid-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.capkid-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 /* Custom subtle scrollbar for mobile screen & console */
 .capkid-scroll::-webkit-scrollbar {
   width: 4px;

@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  Bluetooth,
   Check,
   Copy,
   Download,
   ExternalLink,
+  GitBranch,
+  Laptop,
   QrCode,
   Share,
   Smartphone,
@@ -17,18 +20,32 @@ interface PWAInstallButtonProps {
   compact?: boolean;
 }
 
-function getDefaultAndroidUrl(): string {
+type InstallPlatformTab = 'android' | 'apple';
+
+function getDefaultDeployUrl(): string {
   if (typeof window === 'undefined') return 'https://localhost:3000';
   return window.location.origin;
 }
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = false }) => {
-  const { isInstallable, isInstalled, isIOS, isAndroid, isInIframe, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, isMac, isApple, isAndroid, isInIframe, install } =
+    usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
-  const [targetUrl, setTargetUrl] = useState<string>(getDefaultAndroidUrl);
+  const [platformTab, setPlatformTab] = useState<InstallPlatformTab>(() =>
+    isApple && !isAndroid ? 'apple' : 'android',
+  );
+  const [targetUrl, setTargetUrl] = useState<string>(getDefaultDeployUrl);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const [copiedApkCmd, setCopiedApkCmd] = useState(false);
+  const [copiedPkgCmd, setCopiedPkgCmd] = useState(false);
+
+  useEffect(() => {
+    if (isApple && !isAndroid) {
+      setPlatformTab('apple');
+    } else if (isAndroid) {
+      setPlatformTab('android');
+    }
+  }, [isApple, isAndroid]);
 
   useEffect(() => {
     if (!showGuide || !targetUrl.trim()) return;
@@ -74,17 +91,33 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
     }
   };
 
-  const bubblewrapCmd = `npx @bubblewrap/cli init --manifest="${targetUrl.replace(/\/$/, '')}/manifest.webmanifest" && npx @bubblewrap/cli build`;
+  const androidBuildCmd = `npm run build && npx cap add android && node scripts/configure-mobile.mjs android && npx cap sync android`;
+  const appleBuildCmd = `npm run build && npx cap add ios && node scripts/configure-mobile.mjs ios && npx cap sync ios && npx cap open ios`;
+  const activeBuildCmd = platformTab === 'apple' ? appleBuildCmd : androidBuildCmd;
 
-  const handleCopyApkCmd = async () => {
+  const handleCopyPkgCmd = async () => {
     try {
-      await navigator.clipboard?.writeText(bubblewrapCmd);
-      setCopiedApkCmd(true);
-      setTimeout(() => setCopiedApkCmd(false), 1800);
+      await navigator.clipboard?.writeText(activeBuildCmd);
+      setCopiedPkgCmd(true);
+      setTimeout(() => setCopiedPkgCmd(false), 1800);
     } catch {
       // Ignore clipboard failures
     }
   };
+
+  const buttonLabel = compact
+    ? 'Installer'
+    : isInstallable
+      ? isAndroid
+        ? 'Installer sur Android'
+        : isMac
+          ? 'Installer sur Mac'
+          : "Installer l’app"
+      : isIOS
+        ? 'Installer sur Apple'
+        : isMac
+          ? 'Apple & Android'
+          : 'Android & Apple';
 
   return (
     <>
@@ -98,15 +131,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
         }
       >
         <Download className="h-3.5 w-3.5 shrink-0" />
-        <span>
-          {compact
-            ? 'Installer'
-            : isInstallable
-              ? isAndroid
-                ? 'Installer sur Android'
-                : "Installer l’app"
-              : 'Installer sur Android'}
-        </span>
+        <span>{buttonLabel}</span>
       </button>
 
       {showGuide && (
@@ -114,7 +139,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
-          aria-label="Installer CapKid sur votre appareil Android"
+          aria-label="Installer CapKid sur Android et Apple (iPhone, iPad, Mac)"
         >
           <div className="capkid-scroll max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
@@ -124,10 +149,10 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Installer CapKid sur Android
+                    Installer CapKid (Android &amp; Apple)
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    WebAPK installable sans Play Store · Bluetooth BLE &amp; mode hors-ligne actifs
+                    Versions Web PWA, APK Android et IPA Apple iOS prêtes sur GitHub
                   </p>
                 </div>
               </div>
@@ -141,11 +166,39 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
               </button>
             </div>
 
+            {/* Platform Switcher: Android vs Apple */}
+            <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+              <button
+                type="button"
+                onClick={() => setPlatformTab('android')}
+                className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
+                  platformTab === 'android'
+                    ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                <span>Android</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlatformTab('apple')}
+                className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
+                  platformTab === 'apple'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Laptop className="h-3.5 w-3.5" />
+                <span>Apple (iPhone · iPad · Mac)</span>
+              </button>
+            </div>
+
             <div className="mt-4 space-y-3 text-xs text-slate-700 dark:text-slate-300">
               {isInIframe && (
                 <div className="rounded-xl border border-orange-200 dark:border-orange-900 bg-orange-50 dark:bg-orange-950/40 p-3 space-y-2">
                   <p className="font-semibold text-orange-900 dark:text-orange-200">
-                    Si vous êtes déjà sur Android, ouvrez CapKid hors de l’aperçu intégré pour déclencher l’installation en 1 clic :
+                    Ouvrez CapKid hors de l’aperçu intégré dans {platformTab === 'apple' ? 'Safari' : 'Chrome'} pour l’installer directement sur votre appareil :
                   </p>
                   <a
                     href={typeof window !== 'undefined' ? window.location.href : '/'}
@@ -154,12 +207,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                     className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 px-3 text-xs font-bold text-white transition-colors whitespace-nowrap"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
-                    <span>Ouvrir dans Chrome</span>
+                    <span>{platformTab === 'apple' ? 'Ouvrir dans Safari' : 'Ouvrir dans Chrome'}</span>
                   </a>
                 </div>
               )}
 
-              {/* QR Code for scanning from desktop directly onto Android phone */}
+              {/* QR Code for scanning from desktop directly onto Android or iPhone/iPad */}
               {!isAndroid && !isIOS && (
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-3.5 space-y-3">
                   {typeof window !== 'undefined' &&
@@ -171,9 +224,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                         </div>
                         <p>
                           Les liens <span className="font-mono">ais-dev-*</span> et{' '}
-                          <span className="font-mono">ais-pre-*</span> (même en mode Share Public) passent par la passerelle AI Studio et bloquent sur téléphone. Pour installer CapKid sur Android : utilisez{' '}
-                          <strong>Publish</strong> (avec compte facturation Cloud) ou gratuitement sans carte bancaire via{' '}
-                          <strong>GitHub → Vercel / Netlify</strong> (<span className="font-mono">npm run build</span> → <span className="font-mono">dist</span>), puis collez l’URL ci-dessous.
+                          <span className="font-mono">ais-pre-*</span> passent par la passerelle AI Studio. Pour installer sur{' '}
+                          <strong>Android</strong> ou <strong>iPhone / iPad</strong> : utilisez{' '}
+                          <strong>Publish</strong> ou déployez gratuitement via{' '}
+                          <strong>GitHub → Vercel / Netlify</strong> (<span className="font-mono">npm run build</span> →{' '}
+                          <span className="font-mono">dist</span>), puis scannez le QR Code ci-dessous.
                         </p>
                       </div>
                     )}
@@ -183,7 +238,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                       <div className="shrink-0 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
                         <img
                           src={qrDataUrl}
-                          alt="QR Code d'installation Android CapKid"
+                          alt={`QR Code d'installation ${platformTab === 'apple' ? 'Apple iOS' : 'Android'} CapKid`}
                           className="h-36 w-36"
                         />
                       </div>
@@ -195,17 +250,18 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
 
                     <div className="flex-1 space-y-2 min-w-0 w-full">
                       <div className="font-bold text-slate-900 dark:text-slate-100">
-                        1. URL déployée &amp; QR Code Android
+                        1. URL publique &amp; QR Code ({platformTab === 'apple' ? 'iPhone / iPad' : 'Android'})
                       </div>
                       <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                        Une fois l’app déployée sur Cloud Run (ou Firebase Hosting), collez l’URL publique ici et scannez le QR Code avec votre téléphone Android.
+                        Collez votre URL publique (Vercel, Netlify ou Cloud Run) puis scannez ce QR Code avec l’appareil photo de votre{' '}
+                        {platformTab === 'apple' ? 'iPhone / iPad' : 'téléphone Android'}.
                       </p>
                       <div className="flex gap-1.5">
                         <input
                           type="url"
                           value={targetUrl}
                           onChange={(e) => setTargetUrl(e.target.value)}
-                          aria-label="URL Android à encoder en QR Code"
+                          aria-label="URL publique à encoder en QR Code"
                           className="flex-1 min-w-0 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 font-mono text-[10.5px] text-slate-800 dark:text-slate-200"
                         />
                         <button
@@ -222,55 +278,71 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 </div>
               )}
 
-              {/* Step-by-step on Android Chrome */}
-              {!isIOS && (
+              {/* Platform-specific installation instructions */}
+              {platformTab === 'android' ? (
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-3 space-y-1.5">
                   <div className="font-bold text-slate-900 dark:text-slate-100">
-                    {isAndroid ? 'Installation directe sur votre Android (Chrome)' : '2. Sur votre téléphone Android (Chrome)'}
+                    {isAndroid ? 'Installation directe sur votre Android (Chrome)' : '2. Sur téléphone ou tablette Android (Chrome)'}
                   </div>
                   <ol className="list-decimal pl-4 space-y-1 text-[11px]">
                     <li>Ouvrez le lien ci-dessus dans <strong>Google Chrome</strong> sur Android.</li>
-                    <li>Appuyez sur <strong>Installer sur Android</strong> en haut de l’écran ou sur le menu Chrome <strong>(⋮) → Installer l’application</strong>.</li>
-                    <li>Android génère et installe l’icône native <strong>CapKid</strong> (WebAPK) avec lancement plein écran, mode hors-ligne et Bluetooth BLE direct vers le minuteur.</li>
+                    <li>Appuyez sur <strong>Installer sur Android</strong> ou sur le menu Chrome <strong>(⋮) → Installer l’application</strong>.</li>
+                    <li>Android installe l’icône native <strong>CapKid</strong> (WebAPK) avec lancement plein écran, mode hors-ligne, biométrie empreinte et Bluetooth BLE direct vers le minuteur.</li>
                   </ol>
                 </div>
-              )}
-
-              {/* iOS Safari fallback if opened on iPhone */}
-              {isIOS && (
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-3 space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
-                    <Share className="h-3.5 w-3.5 text-sky-600" />
-                    <span>Sur iPhone / iPad (Safari)</span>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-3 space-y-1.5">
+                    <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
+                      <Share className="h-3.5 w-3.5 text-sky-600" />
+                      <span>2. Sur iPhone / iPad (Safari — Web App iOS)</span>
+                    </div>
+                    <ol className="list-decimal pl-4 space-y-1 text-[11px]">
+                      <li>Ouvrez votre URL publique dans <strong>Safari</strong> sur iPhone ou iPad.</li>
+                      <li>Touchez le bouton <strong>Partager</strong> (carré avec flèche vers le haut) dans la barre Safari.</li>
+                      <li>Touchez <strong>Sur l’écran d’accueil → Ajouter</strong> : CapKid s’installe en plein écran avec Face ID / Touch ID, mode hors-ligne, notifications iOS (16.4+) et relais Wi-Fi Apple Watch.</li>
+                    </ol>
+                    <p className="pt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <strong>Sur Mac (macOS Sonoma+) :</strong> dans Safari, cliquez sur <strong>Fichier → Ajouter au Dock…</strong>
+                    </p>
                   </div>
-                  <ol className="list-decimal pl-4 space-y-1 text-[11px]">
-                    <li>Appuyez sur le bouton <strong>Partager</strong> dans la barre Safari.</li>
-                    <li>Faites défiler et touchez <strong>Sur l’écran d’accueil</strong>.</li>
-                    <li>Validez sur <strong>Ajouter</strong>.</li>
-                  </ol>
+
+                  <div className="rounded-xl border border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/30 p-3 text-[11px] text-sky-950 dark:text-sky-200 space-y-1">
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <Bluetooth className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                      <span>Bluetooth BLE sur iPhone / iPad</span>
+                    </div>
+                    <p>
+                      Apple Safari ne expose pas encore Web Bluetooth pour le minuteur physique : pour le BLE depuis un iPhone en version Web, ouvrez l’URL dans le navigateur gratuit <strong>Bluefy</strong> (App Store), ou installez la version native <strong>Apple iOS (.ipa)</strong> générée sur GitHub.
+                    </p>
+                  </div>
                 </div>
               )}
 
-              {/* Optional .APK packaging command via Bubblewrap TWA */}
+              {/* GitHub Actions + Capacitor native packaging section */}
               <details className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
-                <summary className="cursor-pointer font-bold text-slate-800 dark:text-slate-200">
-                  Option développeur : compiler un fichier .APK Android (Bubblewrap TWA)
+                <summary className="flex cursor-pointer items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
+                  <GitBranch className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+                  <span>
+                    Versions GitHub : compiler {platformTab === 'apple' ? 'Apple iOS (.ipa / Xcode)' : 'Android (.apk / .aab)'}
+                  </span>
                 </summary>
                 <div className="mt-2 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
                   <p>
-                    Si vous souhaitez un fichier <span className="font-mono">.apk</span> ou <span className="font-mono">.aab</span> signé à partager manuellement, exécutez sur votre PC (avec JDK + Android SDK) :
+                    Le dépôt inclut <span className="font-mono">capacitor.config.ts</span> et le workflow{' '}
+                    <span className="font-mono">.github/workflows/build-mobile.yml</span> qui génère automatiquement sur GitHub les paquets <strong>Android (.apk)</strong> et <strong>Apple iOS (.ipa)</strong> à chaque push ou via <em>Actions → Run workflow</em>.
                   </p>
                   <div className="flex items-center gap-2">
                     <pre className="flex-1 overflow-x-auto rounded-lg bg-slate-950 p-2 font-mono text-[10px] text-slate-200">
-                      {bubblewrapCmd}
+                      {activeBuildCmd}
                     </pre>
                     <button
                       type="button"
-                      onClick={() => void handleCopyApkCmd()}
+                      onClick={() => void handleCopyPkgCmd()}
                       className="flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 text-[10.5px] font-bold whitespace-nowrap"
                     >
-                      {copiedApkCmd ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                      <span>{copiedApkCmd ? 'Copié' : 'Copier'}</span>
+                      {copiedPkgCmd ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedPkgCmd ? 'Copié' : 'Copier'}</span>
                     </button>
                   </div>
                 </div>

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  AlertTriangle,
   BellRing,
   Bluetooth,
   Check,
@@ -8,13 +9,17 @@ import {
   Cloud,
   Copy,
   Cpu,
+  Download,
   Fingerprint,
+  History,
   Loader2,
+  LogOut,
   Moon,
   Plus,
   QrCode,
   Radar,
   RefreshCw,
+  ShieldCheck,
   Sun,
   Trash2,
   Watch,
@@ -29,6 +34,11 @@ import {
   type WatchWifiFilter,
   type WifiScanSummary,
 } from '../../services/DeviceDiscoveryService';
+import {
+  SecureVaultService,
+  type ActiveSessionInfo,
+  type ServerAuditEntry,
+} from '../../services/SecureVaultService';
 import {
   WatchPairingService,
   type WatchPairingSessionInfo,
@@ -86,6 +96,11 @@ export const ParentSettingsTab: React.FC = () => {
   const setFamilyId = useCapKidStore((s) => s.setFamilyId);
   const connectCloudSync = useCapKidStore((s) => s.connectCloudSync);
   const enableBackgroundPush = useCapKidStore((s) => s.enableBackgroundPush);
+  const revokeRemoteSessions = useCapKidStore((s) => s.revokeRemoteSessions);
+  const exportRgpdData = useCapKidStore((s) => s.exportRgpdData);
+  const eraseAllUserData = useCapKidStore((s) => s.eraseAllUserData);
+  const setParentTab = useCapKidStore((s) => s.setParentTab);
+  const setSelectedDocKidId = useCapKidStore((s) => s.setSelectedDocKidId);
   const showToast = useCapKidStore((s) => s.showToast);
 
   const [selectedPresetIdx, setSelectedPresetIdx] = useState(0);
@@ -137,6 +152,12 @@ export const ParentSettingsTab: React.FC = () => {
   const [pinDraft, setPinDraft] = useState('');
   const [bioCapability, setBioCapability] = useState<BiometricCapability | null>(null);
   const [bioEnrollingRole, setBioEnrollingRole] = useState<'maman' | 'papa' | null>(null);
+
+  const [activeSessions, setActiveSessions] = useState<ActiveSessionInfo[]>([]);
+  const [auditLogs, setAuditLogs] = useState<ServerAuditEntry[]>([]);
+  const [securityLoading, setSecurityLoading] = useState(false);
+  const [confirmRgpdErase, setConfirmRgpdErase] = useState(false);
+  const [rgpdBusy, setRgpdBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -281,10 +302,24 @@ export const ParentSettingsTab: React.FC = () => {
     setNewDeviceName('');
   };
 
-  const handleCreateKid = () => {
-    if (createKidAccount(newKidName, newKidPin, newKidAvatar)) {
+  const handleCreateKid = async () => {
+    if (await createKidAccount(newKidName, newKidPin, newKidAvatar)) {
       setNewKidName('');
       setNewKidPin('');
+    }
+  };
+
+  const refreshSecurityPanel = async () => {
+    setSecurityLoading(true);
+    try {
+      const [sessions, logs] = await Promise.all([
+        SecureVaultService.listActiveSessions(settings.familyId),
+        SecureVaultService.fetchAuditLogs(settings.familyId),
+      ]);
+      setActiveSessions(sessions);
+      setAuditLogs(logs);
+    } finally {
+      setSecurityLoading(false);
     }
   };
 
@@ -1002,7 +1037,7 @@ export const ParentSettingsTab: React.FC = () => {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                      {p.avatar} {p.name} · PIN <span className="font-mono">{p.pin}</span>
+                      {p.avatar} {p.name} · PIN <span className="font-mono">••••</span>
                     </span>
                     <div className="flex items-center gap-1.5">
                       <button
@@ -1020,7 +1055,7 @@ export const ParentSettingsTab: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setEditingPinId(isEditing ? null : role);
-                          setPinDraft(p.pin);
+                          setPinDraft('');
                         }}
                         className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[10.5px] font-semibold"
                       >
@@ -1065,17 +1100,20 @@ export const ParentSettingsTab: React.FC = () => {
                   {isEditing && (
                     <div className="flex gap-1.5">
                       <input
-                        type="text"
+                        type="password"
+                        inputMode="numeric"
                         maxLength={4}
                         value={pinDraft}
                         onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ''))}
-                        placeholder="4 chiffres"
-                        className="w-24 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 font-mono text-xs"
+                        placeholder="Nouveau PIN"
+                        className="w-28 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 font-mono text-xs"
                       />
                       <button
                         type="button"
                         onClick={() => {
-                          if (updateParentPin(role, pinDraft)) setEditingPinId(null);
+                          void updateParentPin(role, pinDraft).then((ok) => {
+                            if (ok) setEditingPinId(null);
+                          });
                         }}
                         className="rounded-lg bg-orange-600 px-3 text-xs font-bold text-white"
                       >
@@ -1090,7 +1128,7 @@ export const ParentSettingsTab: React.FC = () => {
 
           <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 space-y-2">
             <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Comptes enfants &amp; Codes PIN verrouillés
+              Comptes enfants &amp; Codes PIN chiffrés (PIN faibles interdits)
             </div>
             <div className="space-y-1.5">
               {kids.map((k) => {
@@ -1102,33 +1140,48 @@ export const ParentSettingsTab: React.FC = () => {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                        {k.avatar} {k.name} · PIN <span className="font-mono">{k.pin}</span>
+                        {k.avatar} {k.name} · PIN <span className="font-mono">••••</span>
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingPinId(isEditing ? null : k.id);
-                          setPinDraft(k.pin);
-                        }}
-                        className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[10.5px] font-semibold"
-                      >
-                        Modifier PIN
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDocKidId(k.id);
+                            setParentTab('docs');
+                          }}
+                          className="rounded-lg border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 px-2.5 py-1 text-[10.5px] font-semibold text-teal-700 dark:text-teal-300"
+                        >
+                          Documents
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPinId(isEditing ? null : k.id);
+                            setPinDraft('');
+                          }}
+                          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[10.5px] font-semibold"
+                        >
+                          Modifier PIN
+                        </button>
+                      </div>
                     </div>
                     {isEditing && (
                       <div className="flex gap-1.5">
                         <input
-                          type="text"
+                          type="password"
+                          inputMode="numeric"
                           maxLength={4}
                           value={pinDraft}
                           onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ''))}
-                          placeholder="4 chiffres"
-                          className="w-24 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 font-mono text-xs"
+                          placeholder="Nouveau PIN"
+                          className="w-28 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 font-mono text-xs"
                         />
                         <button
                           type="button"
                           onClick={() => {
-                            if (updateKidPin(k.id, pinDraft)) setEditingPinId(null);
+                            void updateKidPin(k.id, pinDraft).then((ok) => {
+                              if (ok) setEditingPinId(null);
+                            });
                           }}
                           className="rounded-lg bg-sky-600 px-3 text-xs font-bold text-white"
                         >
@@ -1161,7 +1214,8 @@ export const ParentSettingsTab: React.FC = () => {
                 className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-medium"
               />
               <input
-                type="text"
+                type="password"
+                inputMode="numeric"
                 maxLength={4}
                 value={newKidPin}
                 onChange={(e) => setNewKidPin(e.target.value.replace(/\D/g, ''))}
@@ -1170,7 +1224,7 @@ export const ParentSettingsTab: React.FC = () => {
               />
               <button
                 type="button"
-                onClick={handleCreateKid}
+                onClick={() => void handleCreateKid()}
                 className="min-h-[40px] rounded-xl bg-sky-600 hover:bg-sky-700 px-3 text-xs font-bold text-white whitespace-nowrap"
               >
                 Créer
@@ -1319,6 +1373,197 @@ export const ParentSettingsTab: React.FC = () => {
               </div>
             </div>
             <PWAInstallButton compact />
+          </div>
+        </div>
+      </details>
+
+      {/* Accordion 6: Security Sessions, Redacted Audit Trail & RGPD */}
+      <details
+        onToggle={(e) => {
+          if ((e.currentTarget as HTMLDetailsElement).open) {
+            void refreshSecurityPanel();
+          }
+        }}
+        className="group rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
+      >
+        <summary className="flex min-h-[48px] cursor-pointer list-none items-center justify-between px-3.5 py-2.5 text-xs font-bold text-slate-900 dark:text-slate-100">
+          <span className="flex items-center gap-1.5">
+            <ShieldCheck className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+            <span>6. Sessions, Journal d’audit &amp; RGPD</span>
+          </span>
+          <ChevronDown className="h-4 w-4 text-slate-400 transition-transform group-open:rotate-180" />
+        </summary>
+
+        <div className="border-t border-slate-200 dark:border-slate-800 p-3.5 space-y-4">
+          {/* Active Sessions & Remote Revocation */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Appareils connectés (Jetons révocables)
+                </div>
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                  Jetons courts en mémoire · Refresh token dans le trousseau sécurisé
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={securityLoading}
+                onClick={() => void refreshSecurityPanel()}
+                className="flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+              >
+                {securityLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3 w-3" />
+                )}
+                <span>Actualiser</span>
+              </button>
+            </div>
+
+            {activeSessions.length === 0 ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Aucune session serveur active (connectez Google ou Apple pour activer la gestion multi-appareils).
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {activeSessions.map((sess) => {
+                  const isCurrent = sess.sessionId === SecureVaultService.getCurrentSessionId();
+                  return (
+                    <div
+                      key={sess.sessionId}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-2.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {sess.deviceLabel} {isCurrent ? '(Cet appareil)' : ''}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400 font-mono">
+                          Profil {sess.role} · {new Date(sess.lastUsedAt).toLocaleString('fr-FR')}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void revokeRemoteSessions(sess.sessionId, false).then(() =>
+                            refreshSecurityPanel(),
+                          )
+                        }
+                        className="flex min-h-[32px] items-center gap-1 rounded-lg border border-red-200 dark:border-red-900 px-2.5 text-[11px] font-bold text-red-600 dark:text-red-400 shrink-0"
+                      >
+                        <LogOut className="h-3 w-3" />
+                        <span>Révoquer</span>
+                      </button>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => void revokeRemoteSessions(undefined, true)}
+                  className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/30 text-xs font-bold text-red-700 dark:text-red-300"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Déconnecter tous les appareils (perte / vol)</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Redacted Security Audit Trail */}
+          <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-slate-100">
+              <History className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+              <span>Journal d’audit sécurité (sans jetons ni PIN)</span>
+            </div>
+            {auditLogs.length === 0 ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Aucun événement d’audit enregistré sur cette session serveur.
+              </p>
+            ) : (
+              <div className="max-h-44 overflow-y-auto space-y-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-2">
+                {auditLogs.slice(0, 20).map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex items-center justify-between gap-2 text-[10.5px] font-mono border-b border-slate-200/60 dark:border-slate-800/60 pb-1 last:border-none"
+                  >
+                    <span className="truncate text-slate-800 dark:text-slate-200">
+                      {log.eventType}
+                    </span>
+                    <span
+                      className={`shrink-0 font-bold ${
+                        log.outcome === 'ALLOW'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {log.outcome} · {new Date(log.timestamp).toLocaleTimeString('fr-FR')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* RGPD Export & Permanent Erasure */}
+          <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
+            <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+              Conformité RGPD (Portabilité &amp; Droit à l’effacement)
+            </div>
+            <button
+              type="button"
+              disabled={rgpdBusy}
+              onClick={() => {
+                setRgpdBusy(true);
+                void exportRgpdData().finally(() => setRgpdBusy(false));
+              }}
+              className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/30 text-xs font-bold text-teal-800 dark:text-teal-300"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Exporter mes données (JSON RGPD)</span>
+            </button>
+
+            {!confirmRgpdErase ? (
+              <button
+                type="button"
+                onClick={() => setConfirmRgpdErase(true)}
+                className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-xs font-bold text-red-600 dark:text-red-400"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Supprimer définitivement données &amp; documents</span>
+              </button>
+            ) : (
+              <div className="rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 space-y-2">
+                <div className="flex items-start gap-2 text-[11px] font-semibold text-red-800 dark:text-red-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>
+                    Cette action supprime définitivement vos sessions, fichiers du coffre privé, données cloud Firestore et cache local. Confirmer ?
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={rgpdBusy}
+                    onClick={() => {
+                      setRgpdBusy(true);
+                      void eraseAllUserData().finally(() => {
+                        setRgpdBusy(false);
+                        setConfirmRgpdErase(false);
+                      });
+                    }}
+                    className="flex-1 min-h-[36px] rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white"
+                  >
+                    {rgpdBusy ? 'Suppression…' : 'Oui, tout supprimer'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRgpdErase(false)}
+                    className="min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold"
+                  >
+                    Annuler
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </details>

@@ -31,8 +31,15 @@ service cloud.firestore {
       return uids is list
         && uids.size() >= 1
         && uids.size() <= 4
-        && uids[0] is string
-        && isValidId(uids[0]);
+        && isValidId(uids[0])
+        && (uids.size() < 2 || isValidId(uids[1]))
+        && (uids.size() < 3 || isValidId(uids[2]))
+        && (uids.size() < 4 || isValidId(uids[3]));
+    }
+
+    function canClaimFamilyId(familyId) {
+      return !familyId.matches('^famille-[a-zA-Z0-9_\\-]{12}$')
+        || (request.auth.uid.size() >= 12 && familyId == ('famille-' + request.auth.uid[0:12]));
     }
 
     function isValidUserAccount(data) {
@@ -51,7 +58,7 @@ service cloud.firestore {
     function isValidFamilyWorkspace(data, familyId) {
       return data.keys().hasAll(['familyId', 'ownerUid', 'authorizedUids', 'familyMode', 'custodyParent', 'schoolZone', 'watchPrivacy', 'updatedAt'])
         && data.keys().hasOnly(['familyId', 'ownerUid', 'authorizedUids', 'familyMode', 'custodyParent', 'schoolZone', 'watchPrivacy', 'updatedAt'])
-        && isValidId(data.familyId) && data.familyId == familyId
+        && isValidId(data.familyId) && data.familyId == familyId && familyId != 'famille-capkid-demo'
         && isValidId(data.ownerUid)
         && isValidAuthorizedUids(data.authorizedUids)
         && data.familyMode in ['together', 'alternating']
@@ -91,10 +98,13 @@ service cloud.firestore {
 
     function isValidInboxItem(data, itemId) {
       return data.keys().hasAll(['id', 'ownerUid', 'authorizedUids', 'type', 'text', 'timestamp', 'read'])
-        && data.keys().hasOnly(['id', 'ownerUid', 'authorizedUids', 'type', 'text', 'timestamp', 'fileName', 'fileSize', 'read'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'authorizedUids', 'kidId', 'vaultDocId', 'mimeType', 'type', 'text', 'timestamp', 'fileName', 'fileSize', 'read'])
         && isValidId(data.id) && data.id == itemId
         && isValidId(data.ownerUid)
         && isValidAuthorizedUids(data.authorizedUids)
+        && (!('kidId' in data) || isValidId(data.kidId))
+        && (!('vaultDocId' in data) || isValidId(data.vaultDocId))
+        && (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 80))
         && data.type in ['Note', 'Message', 'Activité', 'Document']
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
         && data.timestamp is string && data.timestamp.size() >= 3 && data.timestamp.size() <= 20
@@ -130,6 +140,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && request.auth.uid in resource.data.authorizedUids;
       allow create: if isVerifiedUser()
         && isValidId(familyId)
+        && canClaimFamilyId(familyId)
         && isValidFamilyWorkspace(incoming(), familyId)
         && incoming().ownerUid == request.auth.uid
         && request.auth.uid in incoming().authorizedUids;
@@ -160,6 +171,7 @@ service cloud.firestore {
           && incoming().ownerUid == existing().ownerUid
           && incoming().id == existing().id
           && existing().ownerUid in incoming().authorizedUids
+          && (incoming().authorizedUids == existing().authorizedUids || existing().ownerUid == request.auth.uid)
           && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'time', 'vibSignature', 'authorizedUids']);
         allow delete: if isVerifiedUser() && isValidId(eventId) && isFamilyAuthorized(familyId);
       }
@@ -180,6 +192,7 @@ service cloud.firestore {
           && incoming().ownerUid == existing().ownerUid
           && incoming().id == existing().id
           && existing().ownerUid in incoming().authorizedUids
+          && (incoming().authorizedUids == existing().authorizedUids || existing().ownerUid == request.auth.uid)
           && incoming().diff(existing()).affectedKeys().hasOnly(['kidId', 'period', 'title', 'targetTime', 'durationMinutes', 'done', 'order', 'authorizedUids']);
         allow delete: if isVerifiedUser() && isValidId(stepId) && isFamilyAuthorized(familyId);
       }
@@ -199,7 +212,8 @@ service cloud.firestore {
           && isValidInboxItem(incoming(), itemId)
           && incoming().ownerUid == existing().ownerUid
           && incoming().id == existing().id
-          && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+          && existing().ownerUid in incoming().authorizedUids
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'kidId', 'fileName', 'text']);
         allow delete: if isVerifiedUser() && isValidId(itemId) && isFamilyAuthorized(familyId);
       }
     }

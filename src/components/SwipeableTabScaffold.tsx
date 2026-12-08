@@ -100,7 +100,7 @@ export function SwipeableTabScaffold<T extends string>({
       {/* Bottom Thumb Navigation Bar */}
       <nav
         aria-label={accent === 'parent' ? 'Navigation Parent' : 'Navigation Enfant'}
-        className="grid grid-cols-4 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shrink-0"
+        className={`grid ${tabs.length === 5 ? 'grid-cols-5' : 'grid-cols-4'} border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shrink-0`}
       >
         {tabs.map((tab) => {
           const isActive = tab.id === activeTab;

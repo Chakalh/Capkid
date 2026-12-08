@@ -130,7 +130,7 @@ export const BiometricPermissionScreen: React.FC = () => {
             onClick={skipBiometricSetup}
             className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
           >
-            Continuer uniquement avec le code PIN ({profile.pin})
+            Continuer uniquement avec le code PIN
           </button>
         </div>
       </div>

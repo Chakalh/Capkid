@@ -10,6 +10,12 @@ export const ProfileWelcomeScreen: React.FC = () => {
 
   const anyParentVerified =
     parents.maman.firstLoginDone || parents.papa.firstLoginDone;
+  const anyParentLocked = Boolean(
+    parents.maman.pinLockedOut ||
+      parents.papa.pinLockedOut ||
+      (parents.maman.tempLockedUntilMs ?? 0) > Date.now() ||
+      (parents.papa.tempLockedUntilMs ?? 0) > Date.now(),
+  );
 
   return (
     <div className="flex flex-1 flex-col justify-between overflow-y-auto bg-white dark:bg-slate-900 p-4">
@@ -18,14 +24,16 @@ export const ProfileWelcomeScreen: React.FC = () => {
           <span className="text-xs font-bold text-teal-700 dark:text-teal-400">
             CapKid · Accueil familial
           </span>
-          <button
-            type="button"
-            onClick={simulateFirstTimeOAuthReset}
-            className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-teal-600 transition-colors whitespace-nowrap"
-          >
-            <Sparkles className="h-3 w-3 text-teal-700 dark:text-teal-400" />
-            <span>Tester 1ère connexion</span>
-          </button>
+          {!anyParentVerified && !anyParentLocked && (
+            <button
+              type="button"
+              onClick={simulateFirstTimeOAuthReset}
+              className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-teal-600 transition-colors whitespace-nowrap"
+            >
+              <Sparkles className="h-3 w-3 text-teal-700 dark:text-teal-400" />
+              <span>Tester 1ère connexion</span>
+            </button>
+          )}
         </div>
 
         <div className="text-center mb-5">

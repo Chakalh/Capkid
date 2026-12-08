@@ -211,11 +211,18 @@ class CapKidBleUuids {
     reason?: string;
   }> {
     if (!this.isWebBluetoothAvailable()) {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
+      const isAppleMobile =
+        /iphone|ipad|ipod/.test(ua) ||
+        (typeof navigator !== 'undefined' &&
+          navigator.platform === 'MacIntel' &&
+          navigator.maxTouchPoints > 1);
       return {
         supported: false,
         available: false,
-        reason:
-          'Web Bluetooth n’est pas disponible sur ce navigateur (utilisez Google Chrome sur Android ou Desktop).',
+        reason: isAppleMobile
+          ? 'Safari iOS ne prend pas en charge Web Bluetooth : utilisez le navigateur Bluefy (App Store) ou la version Apple iOS compilée sur GitHub.'
+          : 'Web Bluetooth n’est pas disponible sur ce navigateur (utilisez Google Chrome sur Android/Mac/PC ou Bluefy sur iOS).',
       };
     }
     try {
@@ -271,10 +278,17 @@ class CapKidBleUuids {
   }> {
     const uuids = options.uuids ?? DEFAULT_BLE_UUIDS;
     if (!this.isWebBluetoothAvailable()) {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
+      const isAppleMobile =
+        /iphone|ipad|ipod/.test(ua) ||
+        (typeof navigator !== 'undefined' &&
+          navigator.platform === 'MacIntel' &&
+          navigator.maxTouchPoints > 1);
       return {
         connected: false,
-        message:
-          'Web Bluetooth indisponible dans ce navigateur (ouvrez CapKid sur Google Chrome Android ou Desktop).',
+        message: isAppleMobile
+          ? 'Safari iOS bloque Web Bluetooth : ouvrez CapKid dans Bluefy (App Store) ou installez la version Apple iOS (.ipa) depuis GitHub.'
+          : 'Web Bluetooth indisponible dans ce navigateur (ouvrez CapKid sur Google Chrome Android/Mac/PC ou Bluefy sur iOS).',
       };
     }
 

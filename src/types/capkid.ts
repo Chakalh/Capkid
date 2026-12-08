@@ -22,7 +22,7 @@ export type WatchPlatform =
   | 'BLE CapKid'
   | 'Wi-Fi CapKid';
 
-export type ParentTabId = 'agenda' | 'routines' | 'direct' | 'settings';
+export type ParentTabId = 'agenda' | 'routines' | 'docs' | 'direct' | 'settings';
 export type KidTabId = 'routines' | 'school' | 'note' | 'docs';
 export type ViewMode = 'split' | 'app' | 'hw';
 
@@ -36,10 +36,14 @@ export interface UserProfile {
   oauthDisplayName?: string;
   firebaseUid?: string;
   pin: string;
+  pinHash?: string;
+  pinSalt?: string;
   biometricEnabled: boolean;
   webAuthnCredentialId?: string;
   biometricDeviceLabel?: string;
   failedPinAttempts: number;
+  totalFailedPinAttempts?: number;
+  tempLockedUntilMs?: number;
   pinLockedOut: boolean;
 }
 
@@ -48,6 +52,10 @@ export interface ChildAccount {
   name: string;
   avatar: string;
   pin: string;
+  pinHash?: string;
+  pinSalt?: string;
+  failedPinAttempts?: number;
+  tempLockedUntilMs?: number;
   createdAt: string;
 }
 
@@ -163,6 +171,9 @@ export interface ChildInboxItem {
   type: 'Note' | 'Message' | 'Activité' | 'Document';
   text: string;
   timestamp: string;
+  kidId?: string;
+  vaultDocId?: string;
+  mimeType?: string;
   fileName?: string;
   fileSize?: string;
   filePreviewUrl?: string;

@@ -29,6 +29,7 @@ import { KidNoteMsgTab } from './screens/kid/KidNoteMsgTab';
 import { KidRoutinesTab } from './screens/kid/KidRoutinesTab';
 import { KidSchoolTab } from './screens/kid/KidSchoolTab';
 import { ParentDirectTab } from './screens/parent/ParentDirectTab';
+import { ParentDocsTab } from './screens/parent/ParentDocsTab';
 import { ParentPlanningTab } from './screens/parent/ParentPlanningTab';
 import { ParentRoutinesTab } from './screens/parent/ParentRoutinesTab';
 import { ParentSettingsTab } from './screens/parent/ParentSettingsTab';
@@ -39,6 +40,7 @@ import type { KidTabId, ParentTabId, ViewMode } from './types/capkid';
 const PARENT_TABS: TabDefinition<ParentTabId>[] = [
   { id: 'agenda', label: 'Planning', icon: <Calendar className="h-4 w-4" /> },
   { id: 'routines', label: 'Routines', icon: <ListChecks className="h-4 w-4" /> },
+  { id: 'docs', label: 'Docs', icon: <FileText className="h-4 w-4" /> },
   { id: 'direct', label: 'Direct', icon: <Timer className="h-4 w-4" /> },
   { id: 'settings', label: 'Paramètres', icon: <Settings className="h-4 w-4" /> },
 ];
@@ -85,8 +87,17 @@ export default function App() {
     return raw ? raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) : null;
   });
 
+  const parents = useCapKidStore((s) => s.parents);
   const { isInstalled } = usePWAInstall();
   const isParent = AuthService.isParentProfile(activeProfileId);
+  const anyParentVerified = parents.maman.firstLoginDone || parents.papa.firstLoginDone;
+  const anyParentLocked = Boolean(
+    parents.maman.pinLockedOut ||
+      parents.papa.pinLockedOut ||
+      (parents.maman.tempLockedUntilMs ?? 0) > Date.now() ||
+      (parents.papa.tempLockedUntilMs ?? 0) > Date.now(),
+  );
+  const canResetApp = !anyParentLocked && (!anyParentVerified || (authStep === 'active' && isParent));
 
   if (watchPairParam !== null) {
     return (
@@ -116,7 +127,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-[#060a12] text-slate-900 dark:text-slate-100 transition-colors">
       {/* 3-Zone Top Bar */}
-      <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+      <header className="capkid-safe-top border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
           <a
             href="#top"
@@ -151,13 +162,15 @@ export default function App() {
             >
               Architecture &amp; Tests
             </button>
-            <button
-              type="button"
-              onClick={resetDemo}
-              className="hover:text-orange-600 dark:hover:text-orange-400 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Réinitialiser
-            </button>
+            {canResetApp && (
+              <button
+                type="button"
+                onClick={resetDemo}
+                className="hover:text-orange-600 dark:hover:text-orange-400 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              >
+                Réinitialiser
+              </button>
+            )}
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -215,15 +228,17 @@ export default function App() {
             >
               Architecture &amp; Tests
             </button>
-            <button
-              type="button"
-              onClick={resetDemo}
-              aria-label="Réinitialiser la démonstration"
-              className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-orange-500 transition-colors whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Réinitialiser</span>
-            </button>
+            {canResetApp && (
+              <button
+                type="button"
+                onClick={resetDemo}
+                aria-label="Réinitialiser la démonstration"
+                className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-orange-500 transition-colors whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Réinitialiser</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -253,7 +268,7 @@ export default function App() {
               <div
                 className={`relative flex w-full flex-col overflow-hidden bg-slate-100 dark:bg-slate-950 ${
                   isInstalled
-                    ? 'h-[calc(100dvh-65px)] sm:h-[780px] sm:rounded-[32px] sm:border sm:border-slate-200 dark:sm:border-slate-800'
+                    ? 'capkid-safe-bottom h-[calc(100dvh-65px)] sm:h-[780px] sm:rounded-[32px] sm:border sm:border-slate-200 dark:sm:border-slate-800'
                     : 'h-[calc(100dvh-118px)] min-h-[580px] sm:h-[780px] sm:rounded-[32px] sm:border sm:border-slate-200 dark:sm:border-slate-800'
                 }`}
               >
@@ -307,6 +322,7 @@ export default function App() {
                       >
                         {parentTab === 'agenda' && <ParentPlanningTab />}
                         {parentTab === 'routines' && <ParentRoutinesTab />}
+                        {parentTab === 'docs' && <ParentDocsTab />}
                         {parentTab === 'direct' && <ParentDirectTab />}
                         {parentTab === 'settings' && <ParentSettingsTab />}
                       </SwipeableTabScaffold>

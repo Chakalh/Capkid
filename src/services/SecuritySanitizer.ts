@@ -14,17 +14,27 @@ export const ALLOWED_DOC_MIME_TYPES = new Set([
 const SAFE_RASTER_DATA_URL_RE =
   /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 
+const FORBIDDEN_SYNC_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function isSafeImageDataUrl(url: unknown): url is string {
   if (typeof url !== 'string') return false;
   if (url.length === 0 || url.length > MAX_IMAGE_DATA_URL_LENGTH) return false;
   return SAFE_RASTER_DATA_URL_RE.test(url.trim());
 }
 
+/**
+ * Strictly accepts RFC 1918 private LAN IPv4 addresses (10/8, 172.16-31/12, 192.168/16)
+ * or valid mDNS hostnames (*.local). Loopback (127/8, localhost), link-local / cloud
+ * metadata (169.254/16), 0.0.0.0, CGNAT, and public routable hosts are rejected.
+ */
 export function isLocalOrPrivateHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (lower === 'localhost' || lower === '127.0.0.1' || lower.endsWith('.local')) {
+  const lower = hostname.trim().toLowerCase();
+  if (!lower) return false;
+
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/.test(lower)) {
     return true;
   }
+
   const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
   if (!ipv4Match) return false;
   const octets = ipv4Match.slice(1).map((n) => Number(n));
@@ -33,7 +43,6 @@ export function isLocalOrPrivateHost(hostname: string): boolean {
   if (a === 10) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
-  if (a === 127) return true;
   return false;
 }
 
@@ -93,6 +102,15 @@ export function sanitizeWifiProbeInput(rawInput: string): {
     };
   }
 
+  if (parsed.search || parsed.hash || (parsed.pathname && parsed.pathname !== '/' && parsed.pathname !== '/status')) {
+    return {
+      valid: false,
+      displayTarget: '',
+      urls: [],
+      reason: 'Chemin, paramètres ou fragments non autorisés dans l’adresse Wi-Fi.',
+    };
+  }
+
   if (!parsed.hostname || !/^[a-zA-Z0-9.-]+$/.test(parsed.hostname)) {
     return {
       valid: false,
@@ -102,18 +120,30 @@ export function sanitizeWifiProbeInput(rawInput: string): {
     };
   }
 
-  const hostWithPort = parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname;
-  const isLocal = isLocalOrPrivateHost(parsed.hostname);
+  if (!isLocalOrPrivateHost(parsed.hostname)) {
+    return {
+      valid: false,
+      displayTarget: '',
+      urls: [],
+      reason:
+        'Adresse refusée : seules les IP locales privées (192.168.x.x, 10.x.x.x, 172.16-31.x.x) et noms .local sont autorisés.',
+    };
+  }
 
-  if (hasExplicitScheme) {
-    if (parsed.protocol === 'http:' && !isLocal) {
+  if (parsed.port) {
+    const portNum = Number(parsed.port);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
       return {
         valid: false,
         displayTarget: '',
         urls: [],
-        reason: 'HTTP non chiffré autorisé uniquement sur le réseau local (IP privée ou .local).',
+        reason: 'Port réseau invalide.',
       };
     }
+  }
+
+  const hostWithPort = parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname;
+  if (hasExplicitScheme) {
     return {
       valid: true,
       displayTarget: hostWithPort,
@@ -124,14 +154,6 @@ export function sanitizeWifiProbeInput(rawInput: string): {
   const isHttpsPage =
     typeof window !== 'undefined' && window.location.protocol === 'https:';
 
-  if (!isLocal) {
-    return {
-      valid: true,
-      displayTarget: hostWithPort,
-      urls: [`https://${hostWithPort}`],
-    };
-  }
-
   return {
     valid: true,
     displayTarget: hostWithPort,
@@ -141,8 +163,26 @@ export function sanitizeWifiProbeInput(rawInput: string): {
   };
 }
 
+function hasForbiddenKeysDeep(value: unknown, depth = 0): boolean {
+  if (depth > 8 || !value || typeof value !== 'object') return false;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasForbiddenKeysDeep(item, depth + 1));
+  }
+  const obj = value as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (FORBIDDEN_SYNC_KEYS.has(key)) return true;
+    if (Object.prototype.hasOwnProperty.call(obj, key) && hasForbiddenKeysDeep(obj[key], depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function sanitizeSyncPayload(payload: unknown): CapKidPersistedData | null {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null;
+  }
+  if (hasForbiddenKeysDeep(payload)) {
     return null;
   }
   const candidate = payload as Record<string, unknown>;
@@ -177,8 +217,26 @@ export function sanitizeSyncPayload(payload: unknown): CapKidPersistedData | nul
   const raw = candidate as unknown as CapKidPersistedData;
   const sanitizedInbox = raw.inbox.map((item) => ({
     ...item,
+    text: typeof item.text === 'string' ? item.text.slice(0, 500) : '',
+    fileName: typeof item.fileName === 'string' ? item.fileName.slice(0, 160) : undefined,
     filePreviewUrl: isSafeImageDataUrl(item.filePreviewUrl) ? item.filePreviewUrl : undefined,
   }));
+
+  const sanitizedDevices = raw.devices.map((device) => {
+    if (
+      device.transport === 'Wi-Fi' &&
+      device.addressOrEndpoint &&
+      device.addressOrEndpoint !== 'phone-notification-bridge' &&
+      !/^relay:[A-Z0-9]{6}$/i.test(device.addressOrEndpoint)
+    ) {
+      const check = sanitizeWifiProbeInput(device.addressOrEndpoint);
+      return {
+        ...device,
+        addressOrEndpoint: check.valid ? check.displayTarget : undefined,
+      };
+    }
+    return device;
+  });
 
   return {
     parents: raw.parents,
@@ -190,7 +248,7 @@ export function sanitizeSyncPayload(payload: unknown): CapKidPersistedData | nul
     events: raw.events,
     routines: raw.routines,
     kidActivities: raw.kidActivities,
-    devices: raw.devices,
+    devices: sanitizedDevices,
     inbox: sanitizedInbox,
   };
 }

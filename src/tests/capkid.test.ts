@@ -22,54 +22,56 @@ import { StorageService } from '../services/StorageService.ts';
 import { WatchNotificationService } from '../services/WatchNotificationService.ts';
 import type { UserProfile } from '../types/capkid.ts';
 
-test('AuthService verifies parent & child 4-digit PINs and rejects invalid PINs', () => {
+test('AuthService verifies strong salted 4-digit PINs, blocks weak PINs, and enforces 5/10-attempt lockout', async () => {
   const data = createInitialCapKidData();
 
-  assert.equal(AuthService.verifyPin('maman', '1234', data.parents, data.kids).success, true);
-  assert.equal(AuthService.verifyPin('papa', '5678', data.parents, data.kids).success, true);
-  assert.equal(AuthService.verifyPin('kid1', '0000', data.parents, data.kids).success, true);
+  assert.equal(AuthService.verifyPin('maman', '4829', data.parents, data.kids).success, true);
+  assert.equal(AuthService.verifyPin('papa', '7391', data.parents, data.kids).success, true);
+  assert.equal(AuthService.verifyPin('kid1', '6158', data.parents, data.kids).success, true);
   assert.equal(AuthService.verifyPin('maman', '0000', data.parents, data.kids).success, false);
   assert.equal(AuthService.validatePinFormat('12a4'), false);
-});
+  assert.equal(AuthService.isWeakPin('1234'), true);
+  assert.equal(AuthService.isWeakPin('0000'), true);
+  assert.equal(AuthService.isWeakPin('4829'), false);
 
-test('AuthService enforces 5-attempt parent lockout requiring matching OAuth unlock', async () => {
-  const data = createInitialCapKidData();
   let maman: UserProfile = {
     ...data.parents.maman,
     firebaseUid: 'uid_maman_999',
     oauthEmail: 'maman@capkid.fr',
   };
 
+  // Tier 1: 5 consecutive failures -> 5-minute temporary lock
+  const baseMs = Date.now();
   for (let i = 0; i < MAX_PARENT_PIN_ATTEMPTS; i += 1) {
-    maman = AuthService.applyFailedPinAttempt(maman);
+    maman = AuthService.applyFailedPinAttempt(maman, baseMs);
+  }
+  assert.equal(maman.pinLockedOut, false);
+  assert.ok((maman.tempLockedUntilMs ?? 0) > baseMs);
+  assert.equal(AuthService.verifyPin('maman', '4829', { ...data.parents, maman }, data.kids, baseMs).success, false);
+  assert.equal((await AuthService.verifyBiometric(maman, 'Face ID', baseMs)).success, false);
+
+  // Tier 2: 5 more failures after cooldown expiry (10 total) -> permanent lock requiring OAuth
+  const afterCooldownMs = baseMs + 6 * 60 * 1000;
+  for (let i = 0; i < MAX_PARENT_PIN_ATTEMPTS; i += 1) {
+    maman = AuthService.applyFailedPinAttempt(maman, afterCooldownMs);
   }
   assert.equal(maman.pinLockedOut, true);
-  assert.equal(maman.failedPinAttempts, 5);
+  assert.equal(maman.totalFailedPinAttempts, 10);
 
-  // Even the valid PIN and biometrics must be rejected while pinLockedOut is true
-  const blockedPin = AuthService.verifyPin('maman', '1234', { ...data.parents, maman }, data.kids);
-  const blockedBio = await AuthService.verifyBiometric(maman, 'Face ID');
+  const blockedPin = AuthService.verifyPin('maman', '4829', { ...data.parents, maman }, data.kids, afterCooldownMs);
+  const blockedBio = await AuthService.verifyBiometric(maman, 'Face ID', afterCooldownMs);
   assert.equal(blockedPin.success, false);
   assert.equal(blockedBio.success, false);
 
   // Wrong OAuth user cannot unlock
-  const wrongOAuth = AuthService.verifyOAuthIdentityMatch(
-    maman,
-    'uid_intruder',
-    'other@capkid.fr',
-  );
-  assert.equal(wrongOAuth, false);
+  assert.equal(AuthService.verifyOAuthIdentityMatch(maman, 'uid_intruder', 'other@capkid.fr'), false);
 
   // Matching OAuth user unlocks cleanly
-  const goodOAuth = AuthService.verifyOAuthIdentityMatch(
-    maman,
-    'uid_maman_999',
-    'maman@capkid.fr',
-  );
-  assert.equal(goodOAuth, true);
+  assert.equal(AuthService.verifyOAuthIdentityMatch(maman, 'uid_maman_999', 'maman@capkid.fr'), true);
   const unlocked = AuthService.resetPinLockout(maman);
   assert.equal(unlocked.pinLockedOut, false);
   assert.equal(unlocked.failedPinAttempts, 0);
+  assert.equal(unlocked.totalFailedPinAttempts, 0);
 });
 
 test('AuthService handles first-time OAuth2 onboarding state transition', () => {
@@ -265,6 +267,11 @@ test('Security: SecuritySanitizer blocks SVG/HTML/JS URIs, external cleartext HT
   assert.equal(sanitizeWifiProbeInput('javascript:alert(1)').valid, false);
   assert.equal(sanitizeWifiProbeInput('http://user:pass@192.168.1.50').valid, false);
   assert.equal(sanitizeWifiProbeInput('http://169.254.169.254/latest/meta-data/').valid, false);
+  assert.equal(sanitizeWifiProbeInput('https://169.254.169.254/latest/meta-data/').valid, false);
+  assert.equal(sanitizeWifiProbeInput('127.0.0.1:3000').valid, false);
+  assert.equal(sanitizeWifiProbeInput('localhost').valid, false);
+  assert.equal(sanitizeWifiProbeInput('https://evil.com').valid, false);
+  assert.equal(sanitizeWifiProbeInput('http://192.168.1.50/admin?cmd=reboot').valid, false);
   assert.equal(sanitizeWifiProbeInput('192.168.1.50').valid, true);
   assert.equal(sanitizeWifiProbeInput('apple-watch.local').valid, true);
 
@@ -281,6 +288,11 @@ test('Security: SecuritySanitizer blocks SVG/HTML/JS URIs, external cleartext HT
   assert.ok(cleaned);
   assert.equal(cleaned.inbox[0].filePreviewUrl, undefined);
   assert.equal(sanitizeSyncPayload({ activeProfileId: 'maman' }), null);
+
+  const protoPayload = JSON.parse(
+    JSON.stringify(createInitialCapKidData()).replace('{', '{"__proto__":{"polluted":true},'),
+  );
+  assert.equal(sanitizeSyncPayload(protoPayload), null);
 });
 
 test('Security: pushSecurity verifies RS256 Firebase JWT signatures and enforces push payload constraints', () => {
@@ -421,3 +433,492 @@ test('Watch pairing validators & detailed Wi-Fi scan enforce strict codes and ho
   assert.equal(summary.reachableCount, 0);
   assert.equal(summary.results[0].status, 'unreachable');
 });
+
+test('Security: AuthService.verifyOAuthIdentityMatch fails closed when no OAuth identity is linked', () => {
+  const data = createInitialCapKidData();
+  const unlinkedParent: UserProfile = {
+    ...data.parents.maman,
+    firebaseUid: undefined,
+    oauthEmail: undefined,
+  };
+
+  assert.equal(
+    AuthService.verifyOAuthIdentityMatch(unlinkedParent, 'uid_attacker', 'attacker@example.com'),
+    false,
+  );
+});
+
+test('Security: quickOpenKid requires child PIN when locked, openProfileWelcome clears activeProfileId, and pairWifiDevice blocks unsafe endpoints', async () => {
+  const { useCapKidStore } = await import('../store/useCapKidStore.ts');
+
+  // Enable a verified parent while keeping screen locked
+  useCapKidStore.setState((s) => ({
+    parents: {
+      ...s.parents,
+      maman: { ...s.parents.maman, firstLoginDone: true },
+    },
+    authStep: 'welcome',
+    activeProfileId: null,
+    pendingProfileId: null,
+  }));
+
+  // Clicking "Espace Enfant" from locked/welcome state must route to PIN lock, not active
+  useCapKidStore.getState().quickOpenKid();
+  assert.equal(useCapKidStore.getState().authStep, 'lock');
+  assert.equal(useCapKidStore.getState().activeProfileId, null);
+  assert.equal(useCapKidStore.getState().pendingProfileId, 'kid1');
+
+  // When a parent is already active, quickOpenKid opens child space and openProfileWelcome clears activeProfileId
+  useCapKidStore.setState({ authStep: 'active', activeProfileId: 'maman' });
+  useCapKidStore.getState().quickOpenKid();
+  assert.equal(useCapKidStore.getState().authStep, 'active');
+  assert.equal(useCapKidStore.getState().activeProfileId, 'kid1');
+
+  useCapKidStore.getState().openProfileWelcome();
+  assert.equal(useCapKidStore.getState().authStep, 'welcome');
+  assert.equal(useCapKidStore.getState().activeProfileId, null);
+
+  // Child session cannot execute parent-only mutations (RBAC guard)
+  useCapKidStore.setState({ authStep: 'active', activeProfileId: 'kid1' });
+  const beforeEvents = useCapKidStore.getState().events.length;
+  useCapKidStore.getState().addEvent({
+    title: 'Kid escalation',
+    date: '2026-12-20',
+    time: '12:00',
+    vibSignature: 'rappel_rdv',
+  });
+  assert.equal(useCapKidStore.getState().events.length, beforeEvents);
+
+  // pairWifiDevice requires parent session, rejects unsafe endpoints, and sanitizes valid LAN targets
+  useCapKidStore.setState({ authStep: 'active', activeProfileId: 'maman' });
+  const initialCount = useCapKidStore.getState().devices.length;
+  useCapKidStore.getState().pairWifiDevice('Evil Watch', 'javascript:alert(1)', 'Wear OS');
+  useCapKidStore.getState().pairWifiDevice('Cred Watch', 'http://user:pass@192.168.1.50', 'Wear OS');
+  useCapKidStore.getState().pairWifiDevice('Meta Watch', 'https://169.254.169.254/latest/meta-data/', 'Wear OS');
+  useCapKidStore.getState().pairWifiDevice('Loopback Watch', 'http://127.0.0.1:3000', 'Wear OS');
+  assert.equal(useCapKidStore.getState().devices.length, initialCount);
+
+  useCapKidStore.getState().pairWifiDevice('Galaxy Watch LAN', 'http://192.168.1.45:8080/status', 'Wear OS');
+  const devices = useCapKidStore.getState().devices;
+  assert.equal(devices.length, initialCount + 1);
+  assert.equal(devices[devices.length - 1].addressOrEndpoint, '192.168.1.45:8080');
+});
+
+test('Apple & Android platform detection recognizes iPhone, iPadOS (MacIntel+touch), macOS Safari, and Android Chrome', async () => {
+  const { detectApplePlatform } = await import('../hooks/usePWAInstall.ts');
+
+  const iphone = detectApplePlatform(
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    'iPhone',
+    5,
+  );
+  assert.equal(iphone.isIOS, true);
+  assert.equal(iphone.isApple, true);
+  assert.equal(iphone.isSafari, true);
+  assert.equal(iphone.isAndroid, false);
+
+  const ipad = detectApplePlatform(
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+    'MacIntel',
+    5,
+  );
+  assert.equal(ipad.isIOS, true);
+  assert.equal(ipad.isApple, true);
+
+  const mac = detectApplePlatform(
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15',
+    'MacIntel',
+    0,
+  );
+  assert.equal(mac.isIOS, false);
+  assert.equal(mac.isMac, true);
+  assert.equal(mac.isApple, true);
+
+  const android = detectApplePlatform(
+    'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    'Linux armv8l',
+    5,
+  );
+  assert.equal(android.isAndroid, true);
+  assert.equal(android.isApple, false);
+  assert.equal(android.isSafari, false);
+});
+
+test('Security: sessionSecurity issues short access tokens, rotates & revokes refresh tokens, and enforces PIN policies', async () => {
+  const {
+    createAppSession,
+    eraseFamilySecurityState,
+    isWeakPinServer,
+    listUserSessions,
+    resetPinHardLockAfterOAuth,
+    revokeSessions,
+    rotateRefreshSession,
+    setServerBackupPin,
+    verifyAccessToken,
+    verifyServerBackupPin,
+  } = await import('../server/sessionSecurity.ts');
+
+  const familyId = 'famille-sec-test-1';
+  const uid = 'uid_parent_sec_1';
+
+  const sess = createAppSession({
+    uid,
+    familyId,
+    role: 'maman',
+    emailVerified: true,
+    deviceLabel: 'iPhone CapKid',
+  });
+  assert.equal(verifyAccessToken(sess.accessToken).valid, true);
+  assert.equal(listUserSessions(uid, familyId).length, 1);
+
+  // Refresh rotation issues new refresh token and blocks reuse of old refresh token
+  const rotated = rotateRefreshSession(sess.sessionId, sess.refreshToken);
+  assert.equal(rotated.ok, true);
+  assert.ok(rotated.refreshToken && rotated.refreshToken !== sess.refreshToken);
+
+  const reuseAttempt = rotateRefreshSession(sess.sessionId, sess.refreshToken);
+  assert.equal(reuseAttempt.ok, false);
+  assert.equal(reuseAttempt.reuseDetected, true);
+  // Session is revoked automatically after token reuse detection
+  assert.equal(verifyAccessToken(rotated.accessToken!).valid, false);
+
+  // Revoking all user sessions works cleanly
+  const sess2 = createAppSession({
+    uid,
+    familyId,
+    role: 'maman',
+    emailVerified: true,
+    deviceLabel: 'MacBook CapKid',
+  });
+  assert.equal(revokeSessions({ uid, familyId, all: true }), 1);
+  assert.equal(verifyAccessToken(sess2.accessToken).valid, false);
+
+  // Weak PINs rejected server-side
+  assert.equal(isWeakPinServer('0000'), true);
+  assert.equal(isWeakPinServer('1234'), true);
+  assert.equal(setServerBackupPin(familyId, 'maman', '1234').ok, false);
+  assert.equal(setServerBackupPin(familyId, 'maman', '4829').ok, true);
+
+  // Wrong PIN triggers 5-attempt temp lock, then 10-attempt hard lock requiring OAuth reset
+  const t0 = 1_700_000_000_000;
+  for (let i = 0; i < 4; i += 1) {
+    const r = verifyServerBackupPin(familyId, 'maman', '9999', t0 + i * 1000);
+    assert.equal(r.ok, false);
+    assert.equal(r.tempLocked, undefined);
+  }
+  const fifth = verifyServerBackupPin(familyId, 'maman', '9999', t0 + 5000);
+  assert.equal(fifth.tempLocked, true);
+  assert.equal(fifth.status, 423);
+
+  // Even valid PIN is rejected during 5-minute temporary lock
+  assert.equal(verifyServerBackupPin(familyId, 'maman', '4829', t0 + 10_000).ok, false);
+
+  // After cooldown, 5 more errors (10 total) force full Google/Apple re-auth
+  const t1 = t0 + 6 * 60 * 1000;
+  for (let i = 0; i < 5; i += 1) {
+    verifyServerBackupPin(familyId, 'maman', '9999', t1 + i * 1000);
+  }
+  const afterTen = verifyServerBackupPin(familyId, 'maman', '4829', t1 + 10_000);
+  assert.equal(afterTen.ok, false);
+  assert.equal(afterTen.requiresFullReauth, true);
+
+  resetPinHardLockAfterOAuth(familyId, 'maman');
+  assert.equal(verifyServerBackupPin(familyId, 'maman', '4829', t1 + 20_000).ok, true);
+  eraseFamilySecurityState(familyId);
+});
+
+test('Security: documentVault enforces magic bytes, UUID filenames, Anti-IDOR, RBAC, 60s signed URLs, child filtering, and RGPD erasure', async () => {
+  const {
+    authorizeDocumentAccess,
+    createSignedDocumentDownloadToken,
+    detectMimeFromMagicBytes,
+    eraseFamilyDocuments,
+    listFamilyDocuments,
+    readPrivateDocumentBuffer,
+    updatePrivateDocumentMetadata,
+    validateAndStorePrivateDocument,
+    verifySignedDocumentDownloadToken,
+  } = await import('../server/documentVault.ts');
+
+  // Magic bytes detection & XSS/SVG spoof rejection
+  const realPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  assert.equal(detectMimeFromMagicBytes(realPng), 'image/png');
+  const spoofSvg = Buffer.from('<svg onload="alert(1)"></svg>', 'utf8');
+  assert.equal(detectMimeFromMagicBytes(spoofSvg), null);
+
+  const rejectedSpoof = validateAndStorePrivateDocument({
+    familyId: 'fam-vault-1',
+    ownerUid: 'uid-owner',
+    authorizedUids: ['uid-owner'],
+    claimedMimeType: 'image/png',
+    claimedFileName: '../../etc/passwd.png',
+    buffer: spoofSvg,
+  });
+  assert.equal(rejectedSpoof.ok, false);
+
+  const stored = validateAndStorePrivateDocument({
+    familyId: 'fam-vault-1',
+    ownerUid: 'uid-owner',
+    authorizedUids: ['uid-owner'],
+    kidId: 'kid1',
+    claimedMimeType: 'image/png',
+    claimedFileName: '../../../secret carnet.png',
+    buffer: realPng,
+  });
+  assert.equal(stored.ok, true);
+  if (!stored.ok) return;
+
+  // UUID storage name prevents path traversal & metadata leaks
+  assert.match(stored.record.storageFilename, /^[0-9a-f-]{36}\.png$/i);
+  assert.equal(stored.record.displayName.includes('..'), false);
+  assert.ok(readPrivateDocumentBuffer(stored.record));
+
+  // Child filtering & parent-only metadata reassignment
+  assert.equal(listFamilyDocuments('fam-vault-1', 'uid-owner', 'kid1').length, 1);
+  assert.equal(listFamilyDocuments('fam-vault-1', 'uid-owner', 'kid2').length, 0);
+
+  // Anti-IDOR: intruder UID is denied read & delete
+  const idorCheck = authorizeDocumentAccess(stored.record.docId, 'uid-intruder', 'maman', 'read');
+  assert.equal(idorCheck.ok, false);
+  if (!idorCheck.ok) assert.equal(idorCheck.status, 403);
+
+  // RBAC: kid cannot update or delete parent-owned document even in same family
+  stored.record.authorizedUids.add('uid-kid-in-family');
+  const kidUpdateCheck = authorizeDocumentAccess(stored.record.docId, 'uid-kid-in-family', 'kid', 'update');
+  assert.equal(kidUpdateCheck.ok, false);
+  const kidDeleteCheck = authorizeDocumentAccess(stored.record.docId, 'uid-kid-in-family', 'kid', 'delete');
+  assert.equal(kidDeleteCheck.ok, false);
+
+  // Parent can reassign document to another child & rename safely
+  assert.equal(authorizeDocumentAccess(stored.record.docId, 'uid-owner', 'maman', 'update').ok, true);
+  const reassigned = updatePrivateDocumentMetadata(stored.record.docId, {
+    kidId: 'kid2',
+    displayName: 'Carnet de santé Emma.png',
+  });
+  assert.equal(reassigned?.kidId, 'kid2');
+  assert.equal(listFamilyDocuments('fam-vault-1', 'uid-owner', 'kid1').length, 0);
+  assert.equal(listFamilyDocuments('fam-vault-1', 'uid-owner', 'kid2').length, 1);
+
+  // Signed URL verification, family binding & 60s expiry
+  const nowSec = 1_700_000_000;
+  const signed = createSignedDocumentDownloadToken(stored.record.docId, 'uid-owner', 'fam-vault-1', nowSec);
+  const expParam = Number(new URLSearchParams(signed.url.split('?')[1]).get('exp'));
+  const sigParam = String(new URLSearchParams(signed.url.split('?')[1]).get('sig'));
+  assert.equal(verifySignedDocumentDownloadToken(stored.record.docId, 'uid-owner', 'fam-vault-1', expParam, sigParam, nowSec + 10), true);
+  assert.equal(verifySignedDocumentDownloadToken(stored.record.docId, 'uid-intruder', 'fam-vault-1', expParam, sigParam, nowSec + 10), false);
+  assert.equal(verifySignedDocumentDownloadToken(stored.record.docId, 'uid-owner', 'fam-other', expParam, sigParam, nowSec + 10), false);
+  assert.equal(verifySignedDocumentDownloadToken(stored.record.docId, 'uid-owner', 'fam-vault-1', expParam, sigParam, nowSec + 61), false);
+
+  // RGPD family erasure deletes files from private vault
+  assert.equal(eraseFamilyDocuments('fam-vault-1'), 1);
+  assert.equal(authorizeDocumentAccess(stored.record.docId, 'uid-owner', 'maman', 'read').ok, false);
+});
+
+test('Security: auditLogger redacts secrets/tokens/PINs and StorageService scrubs plaintext PINs', async () => {
+  const { auditLogger } = await import('../server/auditLogger.ts');
+  const entry = auditLogger.record({
+    eventType: 'AUTH_PIN_VERIFIED',
+    outcome: 'ALLOW',
+    actorUid: 'uid-audit-1',
+    ip: '127.0.0.1',
+    familyId: 'fam-audit-1',
+    meta: {
+      role: 'maman',
+      pin: '4829',
+      accessToken: 'secret-jwt',
+      refreshToken: 'secret-refresh',
+      password: 'hunter2',
+      email: 'parent@capkid.fr',
+      authorization: 'Bearer abc',
+    },
+  });
+  assert.equal(entry.meta?.role, 'maman');
+  assert.equal('pin' in (entry.meta ?? {}), false);
+  assert.equal('accessToken' in (entry.meta ?? {}), false);
+  assert.equal('refreshToken' in (entry.meta ?? {}), false);
+  assert.equal('password' in (entry.meta ?? {}), false);
+  assert.equal('email' in (entry.meta ?? {}), false);
+  assert.equal('authorization' in (entry.meta ?? {}), false);
+  auditLogger.eraseFamily('fam-audit-1');
+
+  const rawData = createInitialCapKidData();
+  rawData.parents.maman.pin = '4829';
+  rawData.kids[0].pin = '6158';
+  const scrubbed = StorageService.sanitizeSnapshotForLocalStore(rawData);
+  assert.equal(scrubbed.parents.maman.pin, '');
+  assert.equal(scrubbed.kids[0].pin, '');
+  assert.ok(scrubbed.parents.maman.pinHash && scrubbed.parents.maman.pinSalt);
+  assert.ok(scrubbed.kids[0].pinHash && scrubbed.kids[0].pinSalt);
+});
+
+test('Security (Android & Apple iOS): Capacitor config and native manifest/plist hardening enforce TLS, backup block, and biometrics', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const capacitorConfig = (await import('../../capacitor.config.ts')).default;
+  const {
+    hardenAndroidManifestXml,
+    hardenIosInfoPlist,
+    verifyAndroidManifestSecurity,
+    verifyIosInfoPlistSecurity,
+  } = await import('../../scripts/configure-mobile.mjs');
+
+  // Shared Capacitor WebView transport hardening for both Android & iOS builds
+  assert.equal(capacitorConfig.server?.androidScheme, 'https');
+  assert.equal(capacitorConfig.server?.iosScheme, 'capacitor');
+  assert.equal(capacitorConfig.server?.cleartext, false);
+  assert.equal(capacitorConfig.android?.allowMixedContent, false);
+  assert.equal(capacitorConfig.ios?.allowsLinkPreview, false);
+
+  // AndroidManifest.xml: forces allowBackup="false", usesCleartextTraffic="false", and required permissions
+  const vulnerableAndroidManifest = `<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:allowBackup="true"
+        android:usesCleartextTraffic="true"
+        android:label="@string/app_name">
+    </application>
+</manifest>`;
+  assert.equal(verifyAndroidManifestSecurity(vulnerableAndroidManifest).ok, false);
+
+  const hardenedAndroid = hardenAndroidManifestXml(vulnerableAndroidManifest);
+  const androidCheck = verifyAndroidManifestSecurity(hardenedAndroid);
+  assert.equal(androidCheck.ok, true);
+  assert.equal(androidCheck.checks.disallowsBackup, true);
+  assert.equal(androidCheck.checks.disallowsCleartextTraffic, true);
+  assert.equal(androidCheck.checks.hasBiometricPermission, true);
+  assert.equal(androidCheck.checks.hasCameraPermission, true);
+
+  // Apple iOS Info.plist: forces ATS NSAllowsArbitraryLoads=false, export compliance, and Face ID / BLE usage strings
+  const vulnerableIosPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+\t<key>CFBundleDisplayName</key>
+\t<string>CapKid</string>
+\t<key>NSAppTransportSecurity</key>
+\t<dict>
+\t\t<key>NSAllowsArbitraryLoads</key>
+\t\t<true/>
+\t</dict>
+</dict>
+</plist>`;
+  assert.equal(verifyIosInfoPlistSecurity(vulnerableIosPlist).ok, false);
+
+  const hardenedIos = hardenIosInfoPlist(vulnerableIosPlist);
+  const iosCheck = verifyIosInfoPlistSecurity(hardenedIos);
+  assert.equal(iosCheck.ok, true);
+  assert.equal(iosCheck.checks.disallowsArbitraryLoads, true);
+  assert.equal(iosCheck.checks.hasExportCompliance, true);
+  assert.equal(iosCheck.checks.hasFaceIdUsage, true);
+  assert.equal(iosCheck.checks.hasBleUsage, true);
+
+  // Service worker notification origin guard
+  const swContent = fs.readFileSync(path.resolve(process.cwd(), 'public/sw-push.js'), 'utf8');
+  assert.ok(swContent.includes('event.origin !== self.location.origin'));
+  assert.ok(swContent.includes('clampNotificationText'));
+});
+
+test('Security: backend enforces session familyId scope isolation and blocks personal familyId pre-claim hijack', async () => {
+  const { canBootstrapPersonalFamilyId, isFamilyScopeMatched } = await import(
+    '../server/sessionSecurity.ts'
+  );
+  const {
+    authorizeDocumentAccess,
+    eraseFamilyDocuments,
+    validateAndStorePrivateDocument,
+  } = await import('../server/documentVault.ts');
+
+  const victimUid = '7vNn2aXdx8fvkcrfuoZiTAxRf432';
+  const attackerUid = '9xKm3bYey9gwlgsgvpAjUBySg543';
+  const victimPersonalFamily = AuthService.buildPersonalFamilyId(victimUid);
+  assert.equal(canBootstrapPersonalFamilyId(victimPersonalFamily, victimUid), true);
+  assert.equal(canBootstrapPersonalFamilyId(victimPersonalFamily, attackerUid), false);
+  assert.equal(canBootstrapPersonalFamilyId('famille-capkid-demo', victimUid), false);
+
+  assert.equal(isFamilyScopeMatched('famille-A', 'famille-A'), true);
+  assert.equal(isFamilyScopeMatched('famille-A', 'famille-B'), false);
+  assert.equal(isFamilyScopeMatched(undefined, 'famille-capkid-demo'), false);
+  assert.equal(isFamilyScopeMatched(undefined, 'famille-A'), true);
+
+  const realPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  const stored = validateAndStorePrivateDocument({
+    familyId: 'famille-scope-B',
+    ownerUid: 'uid-shared-user',
+    authorizedUids: ['uid-shared-user'],
+    claimedMimeType: 'image/png',
+    claimedFileName: 'justif.png',
+    buffer: realPng,
+  });
+  assert.equal(stored.ok, true);
+  if (!stored.ok) return;
+
+  // Access token bound to famille-scope-A must not read or delete doc in famille-scope-B
+  const crossScope = authorizeDocumentAccess(
+    stored.record.docId,
+    'uid-shared-user',
+    'maman',
+    'read',
+    'famille-scope-A',
+  );
+  assert.equal(crossScope.ok, false);
+  if (!crossScope.ok) assert.equal(crossScope.status, 403);
+
+  const sameScope = authorizeDocumentAccess(
+    stored.record.docId,
+    'uid-shared-user',
+    'maman',
+    'read',
+    'famille-scope-B',
+  );
+  assert.equal(sameScope.ok, true);
+  eraseFamilyDocuments('famille-scope-B');
+});
+
+test('Security: child PIN lockout, plaintext PIN rejection, strict family rehydration, and lockout reset protection', async () => {
+  const { isStrictPersonalFamilyId } = await import('../server/sessionSecurity.ts');
+  const { useCapKidStore } = await import('../store/useCapKidStore.ts');
+
+  const data = createInitialCapKidData();
+  // Legacy record with plaintext PIN only (no hash/salt) must fail closed
+  const plaintextOnlyParent: UserProfile = {
+    ...data.parents.maman,
+    pin: '4829',
+    pinHash: undefined,
+    pinSalt: undefined,
+  };
+  assert.equal(
+    AuthService.verifyPin('maman', '4829', { ...data.parents, maman: plaintextOnlyParent }, data.kids).success,
+    false,
+  );
+
+  // Child PIN enforces 5-attempt cooldown lock
+  let kid = data.kids[0];
+  const t0 = 1_700_000_000_000;
+  for (let i = 0; i < MAX_PARENT_PIN_ATTEMPTS; i += 1) {
+    kid = AuthService.applyFailedChildPinAttempt(kid, t0 + i * 1000);
+  }
+  assert.ok((kid.tempLockedUntilMs ?? 0) > t0);
+  assert.equal(AuthService.verifyPin('kid1', '6158', data.parents, [kid], t0 + 10_000).success, false);
+
+  // Strict personal familyId helper only allows UID-matched 12-char personal IDs
+  const uid = '7vNn2aXdx8fvkcrfuoZiTAxRf432';
+  const personalId = AuthService.buildPersonalFamilyId(uid);
+  assert.equal(isStrictPersonalFamilyId(personalId, uid), true);
+  assert.equal(isStrictPersonalFamilyId('famille-custom-shared', uid), false);
+
+  // resetDemo cannot clear an active parent lockout
+  useCapKidStore.setState((s) => ({
+    parents: {
+      ...s.parents,
+      maman: { ...s.parents.maman, firstLoginDone: true, pinLockedOut: true },
+    },
+    authStep: 'lock',
+    activeProfileId: null,
+  }));
+  useCapKidStore.getState().resetDemo();
+  assert.equal(useCapKidStore.getState().parents.maman.pinLockedOut, true);
+});
+
+
+
+
+

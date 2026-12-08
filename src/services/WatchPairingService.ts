@@ -1,5 +1,5 @@
 import type { WatchPlatform } from '../types/capkid';
-import { auth } from './firebase';
+import { SecureVaultService } from './SecureVaultService';
 
 export interface WatchPairingSessionInfo {
   code: string;
@@ -26,14 +26,7 @@ export interface WatchAlertMessage {
 }
 
 async function getBearerHeader(): Promise<string | null> {
-  const user = auth.currentUser;
-  if (!user) return null;
-  try {
-    const token = await user.getIdToken();
-    return token ? `Bearer ${token}` : null;
-  } catch {
-    return null;
-  }
+  return SecureVaultService.getValidBearerHeader();
 }
 
 export const WatchPairingService = {

@@ -1,13 +1,16 @@
 import { create } from 'zustand';
 import { createInitialCapKidData, DEFAULT_BLE_UUIDS } from '../data/schoolHolidays';
-import { AuthService } from '../services/AuthService';
+import { AuthService, type AuthVerificationResult } from '../services/AuthService';
 import { BleManagerService } from '../services/BleManagerService';
 import { inferWifiWatchPlatform } from '../services/DeviceDiscoveryService';
+import { DocumentVaultService } from '../services/DocumentVaultService';
 import { FirebaseAuthService } from '../services/FirebaseAuthService';
 import { firestoreSync } from '../services/FirestoreSyncService';
 import { OfflineDbService } from '../services/OfflineDbService';
 import { PushNotificationService } from '../services/PushNotificationService';
-import { StorageService } from '../services/StorageService';
+import { SecureVaultService } from '../services/SecureVaultService';
+import { sanitizeWifiProbeInput } from '../services/SecuritySanitizer';
+import { sanitizeSnapshotForLocalStore, StorageService } from '../services/StorageService';
 import { createSyncService } from '../services/SyncService';
 import { getDefaultSdkForPlatform, WatchNotificationService } from '../services/WatchNotificationService';
 import type {
@@ -55,6 +58,7 @@ interface CapKidStore extends CapKidPersistedData {
   parentTab: ParentTabId;
   kidTab: KidTabId;
   selectedRoutineKidId: string;
+  selectedDocKidId: string;
   viewMode: ViewMode;
   docsModalOpen: boolean;
   oauthLoading: OAuthProvider | null;
@@ -77,7 +81,7 @@ interface CapKidStore extends CapKidPersistedData {
   signInFirstTimeOAuth: (provider: OAuthProvider) => Promise<void>;
   unlockLockedOutParentWithOAuth: (provider: OAuthProvider) => Promise<void>;
   clearOAuthError: () => void;
-  unlockWithPin: (pin: string) => { success: boolean; reason?: string; lockedOut?: boolean };
+  unlockWithPin: (pin: string) => Promise<AuthVerificationResult>;
   unlockWithBiometric: (method: 'Face ID' | 'Touch ID / Empreinte') => Promise<{ success: boolean; reason?: string }>;
   authorizeBiometricAfterOAuth: () => Promise<{ success: boolean; reason?: string }>;
   skipBiometricSetup: () => void;
@@ -133,14 +137,30 @@ interface CapKidStore extends CapKidPersistedData {
   removePairedDevice: (id: string) => void;
   updateBleUuids: (uuids: BleUuidConfig) => boolean;
   resetBleUuids: () => void;
-  createKidAccount: (name: string, pin: string, avatar: string) => boolean;
-  updateKidPin: (kidId: string, pin: string) => boolean;
-  updateParentPin: (role: ParentRole, pin: string) => boolean;
+  createKidAccount: (name: string, pin: string, avatar: string) => Promise<boolean>;
+  updateKidPin: (kidId: string, pin: string) => Promise<boolean>;
+  updateParentPin: (role: ParentRole, pin: string) => Promise<boolean>;
   toggleParentBiometric: (role: ParentRole) => Promise<void>;
 
+  setSelectedDocKidId: (kidId: string) => void;
   addKidActivity: (title: string, slot: string) => void;
   sendKidInboxItem: (item: Omit<ChildInboxItem, 'id' | 'timestamp' | 'read'>) => void;
+  addParentDocumentItem: (item: {
+    kidId: string;
+    vaultDocId: string;
+    mimeType: string;
+    fileName: string;
+    fileSize: string;
+    label?: string;
+  }) => void;
+  reassignInboxDocumentKid: (inboxId: string, kidId: string, vaultDocId?: string) => Promise<boolean>;
+  renameInboxDocument: (inboxId: string, newLabel: string, vaultDocId?: string) => Promise<boolean>;
+  syncPrivateVaultDocuments: () => Promise<void>;
   markInboxItemRead: (id: string) => void;
+  deleteInboxDocument: (inboxId: string, vaultDocId?: string) => Promise<boolean>;
+  revokeRemoteSessions: (sessionId?: string, all?: boolean) => Promise<number>;
+  exportRgpdData: () => Promise<{ ok: boolean; fileName?: string }>;
+  eraseAllUserData: () => Promise<void>;
 
   setTimerSeconds: (seconds: number, fromHardwareEncoder?: boolean) => void;
   adjustTimerMinutes: (deltaMinutes: number) => void;
@@ -265,6 +285,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     parentTab: 'agenda',
     kidTab: 'routines',
     selectedRoutineKidId: initialPersisted.kids[0]?.id || 'kid1',
+    selectedDocKidId: 'all',
     viewMode: 'split',
     docsModalOpen: false,
     oauthLoading: null,
@@ -389,6 +410,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     openProfileWelcome: () =>
       set({
         authStep: 'welcome',
+        activeProfileId: null,
         pendingProfileId: null,
         oauthError: null,
         oauthLoading: null,
@@ -430,6 +452,11 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
             ? await FirebaseAuthService.signInParentWithGoogle(id, state.settings.familyId)
             : await FirebaseAuthService.signInParentWithApple(id, state.settings.familyId);
 
+        const sessionReady = await SecureVaultService.exchangeFirebaseTokenForSession(
+          result.familyId,
+          id,
+        );
+
         const updatedParent = AuthService.completeOAuthLink(
           get().parents[id],
           result.provider,
@@ -452,7 +479,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
           hwLogs: [
             makeLog(
               'AUTH',
-              `Firebase ${result.provider} vérifié pour ${updatedParent.name} (${result.email}) — demande biométrie`,
+              `Firebase ${result.provider} vérifié pour ${updatedParent.name} (${sessionReady ? 'session courte + coffre matériel' : 'mode local'})`,
             ),
             ...s.hwLogs,
           ].slice(0, 60),
@@ -492,6 +519,8 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
           );
         }
 
+        await SecureVaultService.exchangeFirebaseTokenForSession(result.familyId, id);
+
         const unlockedParent = AuthService.completeOAuthLink(
           AuthService.resetPinLockout(currentParent),
           result.provider,
@@ -513,7 +542,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
           hwLogs: [
             makeLog(
               'AUTH',
-              `Déblocage après 5 échecs validé par OAuth ${result.provider} (${result.email})`,
+              `Déblocage validé par OAuth ${result.provider} pour ${unlockedParent.name}`,
             ),
             ...s.hwLogs,
           ].slice(0, 60),
@@ -534,32 +563,92 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       }
     },
 
-    unlockWithPin: (pin) => {
+    unlockWithPin: async (pin) => {
       const state = get();
       const id = state.pendingProfileId;
       if (!id) return { success: false, reason: 'Aucun profil sélectionné.' };
 
-      const res = AuthService.verifyPin(id, pin, state.parents, state.kids);
       const isParent = AuthService.isParentProfile(id);
+      const localRes = AuthService.verifyPin(id, pin, state.parents, state.kids);
 
-      if (!res.success) {
-        if (isParent && !state.parents[id].pinLockedOut) {
-          const updatedParent = AuthService.applyFailedPinAttempt(state.parents[id]);
+      // Fail closed immediately if local lockout/cooldown is active
+      if (!localRes.success && (localRes.lockedOut || localRes.tempLocked)) {
+        return localRes;
+      }
+
+      // Consult authoritative backend backup PIN state when a session is active
+      const serverCheck = await SecureVaultService.verifyBackupPinOnServer(
+        state.settings.familyId,
+        isParent ? id : 'kid',
+        pin,
+      );
+
+      const finalOk = serverCheck.handledByServer ? serverCheck.ok : localRes.success;
+      if (!finalOk) {
+        if (isParent) {
+          let updatedParent = state.parents[id];
+          if (serverCheck.handledByServer) {
+            if (serverCheck.requiresFullReauth) {
+              updatedParent = {
+                ...updatedParent,
+                pinLockedOut: true,
+                tempLockedUntilMs: 0,
+                failedPinAttempts: 5,
+                totalFailedPinAttempts: 10,
+              };
+            } else if (serverCheck.tempLocked && serverCheck.retryAfterSec) {
+              updatedParent = {
+                ...updatedParent,
+                tempLockedUntilMs: Date.now() + serverCheck.retryAfterSec * 1000,
+                failedPinAttempts: 5,
+                pinLockedOut: false,
+              };
+            } else {
+              updatedParent = AuthService.applyFailedPinAttempt(updatedParent);
+            }
+          } else {
+            updatedParent = AuthService.applyFailedPinAttempt(updatedParent);
+          }
+
           set((s) => ({
             parents: { ...s.parents, [id]: updatedParent },
             hwLogs: [
               makeLog(
                 'AUTH',
                 updatedParent.pinLockedOut
-                  ? `Profil ${updatedParent.name} verrouillé après 5 échecs PIN — OAuth requis`
-                  : `Échec PIN ${updatedParent.name} (${updatedParent.failedPinAttempts}/5)`,
+                  ? `Profil ${updatedParent.name} bloqué — reconnexion Google/Apple requise`
+                  : updatedParent.tempLockedUntilMs && updatedParent.tempLockedUntilMs > Date.now()
+                    ? `Verrouillage temporaire 5 min activé (${updatedParent.name})`
+                    : `Échec PIN ${updatedParent.name} (${updatedParent.failedPinAttempts}/5)`,
               ),
               ...s.hwLogs,
             ].slice(0, 60),
           }));
           persistAndSync(get());
+        } else {
+          const nextKids = state.kids.map((k) =>
+            k.id === id ? AuthService.applyFailedChildPinAttempt(k) : k,
+          );
+          set((s) => ({
+            kids: nextKids,
+            hwLogs: [
+              makeLog('AUTH', 'Échec code PIN Enfant'),
+              ...s.hwLogs,
+            ].slice(0, 60),
+          }));
+          persistAndSync(get());
         }
-        return res;
+
+        return serverCheck.handledByServer
+          ? {
+              success: false,
+              tempLocked: serverCheck.tempLocked,
+              lockedOut: serverCheck.requiresFullReauth,
+              retryAfterSec: serverCheck.retryAfterSec,
+              attemptsRemaining: serverCheck.attemptsRemaining,
+              reason: serverCheck.error || localRes.reason,
+            }
+          : localRes;
       }
 
       if (isParent) {
@@ -574,11 +663,13 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
         persistAndSync(get());
       } else {
         set((s) => ({
+          kids: s.kids.map((k) => (k.id === id ? AuthService.resetChildPinLockout(k) : k)),
           activeProfileId: id,
           authStep: 'active',
           kidTab: 'routines',
           hwLogs: [makeLog('AUTH', 'Session Enfant déverrouillée par PIN'), ...s.hwLogs].slice(0, 60),
         }));
+        persistAndSync(get());
       }
       return { success: true };
     },
@@ -615,6 +706,9 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     enrollParentBiometric: async (role) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) {
+        return { success: false, reason: 'Session parent requise.' };
+      }
       const current = get().parents[role];
       const res = await AuthService.enrollDeviceBiometric(current);
       if (!res.success || !res.updatedProfile) {
@@ -641,6 +735,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     unlinkParentBiometric: (role) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => ({
         parents: {
           ...s.parents,
@@ -700,7 +795,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       const anyParentVerified =
         state.parents.maman.firstLoginDone || state.parents.papa.firstLoginDone;
       if (!anyParentVerified) {
-        set({ splashVisible: false, authStep: 'welcome' });
+        set({ splashVisible: false, authStep: 'welcome', activeProfileId: null });
         get().showToast(
           'Validez d’abord un profil Parent via Google ou Apple.',
         );
@@ -708,16 +803,50 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       }
       const firstKid = state.kids[0];
       if (!firstKid) return;
+
+      const isParentAlreadyUnlocked =
+        state.authStep === 'active' && AuthService.isParentProfile(state.activeProfileId);
+      const isKidAlreadyUnlocked =
+        state.authStep === 'active' && state.activeProfileId === firstKid.id;
+
+      if (isParentAlreadyUnlocked || isKidAlreadyUnlocked) {
+        set({
+          splashVisible: false,
+          pendingProfileId: firstKid.id,
+          activeProfileId: firstKid.id,
+          authStep: 'active',
+          kidTab: 'routines',
+        });
+        return;
+      }
+
       set({
         splashVisible: false,
         pendingProfileId: firstKid.id,
-        activeProfileId: firstKid.id,
-        authStep: 'active',
-        kidTab: 'routines',
+        activeProfileId: null,
+        authStep: 'lock',
+        oauthError: null,
       });
+      get().showToast('Saisissez le code PIN de l’enfant pour ouvrir son espace.');
     },
 
     simulateFirstTimeOAuthReset: () => {
+      const state = get();
+      const anyParentVerified = state.parents.maman.firstLoginDone || state.parents.papa.firstLoginDone;
+      const anyParentLocked = Boolean(
+        state.parents.maman.pinLockedOut ||
+          state.parents.papa.pinLockedOut ||
+          (state.parents.maman.tempLockedUntilMs ?? 0) > Date.now() ||
+          (state.parents.papa.tempLockedUntilMs ?? 0) > Date.now(),
+      );
+      const isParentActive = state.authStep === 'active' && AuthService.isParentProfile(state.activeProfileId);
+      if (anyParentLocked || (anyParentVerified && !isParentActive)) {
+        get().showToast('Action bloquée : authentification parent requise.');
+        return;
+      }
+      const famId = state.settings.familyId;
+      void SecureVaultService.revokeSession(famId, undefined, true);
+      void SecureVaultService.clearVault();
       void FirebaseAuthService.signOutSession();
       firestoreSync.unsubscribe();
       set((s) => ({
@@ -731,6 +860,8 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
             webAuthnCredentialId: undefined,
             biometricDeviceLabel: undefined,
             failedPinAttempts: 0,
+            totalFailedPinAttempts: 0,
+            tempLockedUntilMs: 0,
             pinLockedOut: false,
           },
           papa: {
@@ -742,17 +873,20 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
             webAuthnCredentialId: undefined,
             biometricDeviceLabel: undefined,
             failedPinAttempts: 0,
+            totalFailedPinAttempts: 0,
+            tempLockedUntilMs: 0,
             pinLockedOut: false,
           },
         },
         authStep: 'welcome',
         pendingProfileId: null,
+        activeProfileId: null,
         oauthError: null,
         oauthLoading: null,
         cloudSyncStatus: 'offline',
       }));
       persistAndSync(get());
-      get().showToast('Mode 1ère connexion OAuth2 réelle activé pour Maman & Papa');
+      get().showToast('Sessions révoquées · Mode 1ère connexion OAuth2 activé');
     },
 
     setParentTab: (tab) => set({ parentTab: tab }),
@@ -771,6 +905,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     setFamilyId: async (familyId) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       const clean = familyId.trim().replace(/[^a-zA-Z0-9_-]/g, '-');
       if (!clean) return;
       set((s) => ({
@@ -804,6 +939,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     setFamilyMode: (mode) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => ({
         settings: { ...s.settings, familyMode: mode },
       }));
@@ -813,6 +949,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     setCustodyParent: (parent) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => ({
         settings: { ...s.settings, custodyParent: parent },
       }));
@@ -822,6 +959,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     setSchoolZone: (zone) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => ({
         settings: { ...s.settings, schoolZone: zone },
       }));
@@ -832,6 +970,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     setWatchPrivacy: (privacy) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => ({
         settings: { ...s.settings, watchPrivacy: privacy },
       }));
@@ -842,6 +981,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     addEvent: (ev) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       const createdBy =
         get().activeProfileId === 'papa' ? 'Papa' : get().activeProfileId === 'maman' ? 'Maman' : 'Parent';
       const newEv: CalendarEvent = {
@@ -859,6 +999,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     deleteEvent: (id) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => ({
         events: s.events.filter((e) => e.id !== id),
       }));
@@ -868,6 +1009,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     addRoutineStep: (period, title, targetTime, durationMinutes, kidId) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       if (!title.trim()) return;
       let createdStep: RoutineStep | null = null;
       let targetKidName = 'l’enfant';
@@ -905,6 +1047,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     updateRoutineStep: (period, stepId, patch) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => ({
         routines: {
           ...s.routines,
@@ -918,6 +1061,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     moveRoutineStep: (period, stepId, direction) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => {
         const primaryKidId = s.kids[0]?.id || 'kid1';
         const allSteps = [...s.routines[period]];
@@ -958,6 +1102,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     deleteRoutineStep: (period, stepId) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => ({
         routines: {
           ...s.routines,
@@ -972,6 +1117,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     copyRoutineToKid: (fromKidId, toKidId, period) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       if (!fromKidId || !toKidId || fromKidId === toKidId) return;
       const state = get();
       const primaryKidId = state.kids[0]?.id || 'kid1';
@@ -1041,6 +1187,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     renameVibSignature: (id, newLabel) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       const clean = newLabel.trim();
       if (!clean) return;
       set((s) => ({
@@ -1054,6 +1201,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     addPairedDevice: (name, type, platform, options) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       const cleanName = name.trim() || type;
       const sdkConfig = getDefaultSdkForPlatform(platform);
       const transport =
@@ -1179,13 +1327,27 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     pairWifiDevice: (name, endpointUrl, platform) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       const cleanUrl = endpointUrl.trim();
+      const isRelayOrBridge =
+        cleanUrl === 'phone-notification-bridge' || /^relay:[A-Z0-9]{6}$/i.test(cleanUrl);
+
+      let storedEndpoint = cleanUrl;
+      if (!isRelayOrBridge) {
+        const sanitized = sanitizeWifiProbeInput(cleanUrl);
+        if (!sanitized.valid) {
+          get().showToast(sanitized.reason || 'Adresse Wi-Fi invalide.');
+          return;
+        }
+        storedEndpoint = sanitized.displayTarget;
+      }
+
       const resolvedPlatform =
-        platform ?? inferWifiWatchPlatform(`${name} ${cleanUrl}`, 'Wear OS');
+        platform ?? inferWifiWatchPlatform(`${name} ${storedEndpoint}`, 'Wear OS');
       const cleanName =
         name.trim() ||
         (resolvedPlatform === 'Wi-Fi CapKid'
-          ? `Appareil Wi-Fi (${cleanUrl})`
+          ? `Appareil Wi-Fi (${storedEndpoint})`
           : `Montre ${resolvedPlatform}`);
       const deviceType =
         resolvedPlatform === 'Wi-Fi CapKid'
@@ -1194,11 +1356,12 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
 
       get().addPairedDevice(cleanName, deviceType, resolvedPlatform, {
         transport: 'Wi-Fi',
-        addressOrEndpoint: cleanUrl,
+        addressOrEndpoint: storedEndpoint,
       });
     },
 
     updateDeviceSdk: (id, sdkConfig) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => ({
         devices: s.devices.map((d) => (d.id === id ? { ...d, sdkConfig } : d)),
       }));
@@ -1207,6 +1370,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     toggleDeviceConnection: (id) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => {
         const nextDevices = s.devices.map((d) => (d.id === id ? { ...d, connected: !d.connected } : d));
         return {
@@ -1221,6 +1385,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     removePairedDevice: (id) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set((s) => {
         const nextDevices = s.devices.filter((d) => d.id !== id);
         return {
@@ -1235,6 +1400,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     updateBleUuids: (uuids) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return false;
       const allValid = Object.values(uuids).every((u) => BleManagerService.isValidUuid(u));
       if (!allValid) {
         get().showToast('Format UUID invalide (attendu : 8-4-4-4-12 hex)');
@@ -1250,22 +1416,38 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     resetBleUuids: () => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       set({ bleUuids: { ...DEFAULT_BLE_UUIDS } });
       persistAndSync(get());
       get().showToast('UUIDs BLE par défaut restaurés');
     },
 
-    createKidAccount: (name, pin, avatar) => {
+    createKidAccount: async (name, pin, avatar) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return false;
       const cleanName = name.trim();
       if (!cleanName || !AuthService.validatePinFormat(pin)) {
         get().showToast('Prénom et code PIN à 4 chiffres requis');
         return false;
       }
+      if (AuthService.isWeakPin(pin)) {
+        get().showToast('Code PIN trop faible (évitez 0000, 1234, suites ou répétitions)');
+        return false;
+      }
+      const serverRes = await SecureVaultService.setBackupPinOnServer(
+        get().settings.familyId,
+        'kid',
+        pin,
+      );
+      if (!serverRes.ok) {
+        get().showToast(serverRes.error || 'Code PIN refusé');
+        return false;
+      }
+      const hashed = AuthService.createHashedPinFields(pin);
       const nextKid: ChildAccount = {
         id: `kid_${Date.now()}`,
         name: cleanName,
         avatar: avatar || '🧒',
-        pin: pin.trim(),
+        ...hashed,
         createdAt: new Date().toISOString().slice(0, 10),
       };
       set((s) => ({
@@ -1276,36 +1458,76 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       return true;
     },
 
-    updateKidPin: (kidId, pin) => {
+    updateKidPin: async (kidId, pin) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return false;
       if (!AuthService.validatePinFormat(pin)) {
         get().showToast('Le code PIN doit comporter 4 chiffres');
         return false;
       }
+      if (AuthService.isWeakPin(pin)) {
+        get().showToast('Code PIN trop faible (évitez 0000, 1234, suites ou répétitions)');
+        return false;
+      }
+      const serverRes = await SecureVaultService.setBackupPinOnServer(
+        get().settings.familyId,
+        'kid',
+        pin,
+      );
+      if (!serverRes.ok) {
+        get().showToast(serverRes.error || 'Code PIN refusé');
+        return false;
+      }
+      const hashed = AuthService.createHashedPinFields(pin);
       set((s) => ({
-        kids: s.kids.map((k) => (k.id === kidId ? { ...k, pin: pin.trim() } : k)),
+        kids: s.kids.map((k) =>
+          k.id === kidId ? { ...k, ...hashed, failedPinAttempts: 0, tempLockedUntilMs: 0 } : k,
+        ),
       }));
       persistAndSync(get());
-      get().showToast('Code PIN enfant mis à jour');
+      get().showToast('Code PIN enfant mis à jour (chiffré)');
       return true;
     },
 
-    updateParentPin: (role, pin) => {
+    updateParentPin: async (role, pin) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return false;
       if (!AuthService.validatePinFormat(pin)) {
         get().showToast('Le code PIN doit comporter 4 chiffres');
         return false;
       }
+      if (AuthService.isWeakPin(pin)) {
+        get().showToast('Code PIN trop faible (évitez 0000, 1234, suites ou répétitions)');
+        return false;
+      }
+      const serverRes = await SecureVaultService.setBackupPinOnServer(
+        get().settings.familyId,
+        role,
+        pin,
+      );
+      if (!serverRes.ok) {
+        get().showToast(serverRes.error || 'Code PIN refusé');
+        return false;
+      }
+      const hashed = AuthService.createHashedPinFields(pin);
       set((s) => ({
         parents: {
           ...s.parents,
-          [role]: { ...s.parents[role], pin: pin.trim(), failedPinAttempts: 0, pinLockedOut: false },
+          [role]: {
+            ...s.parents[role],
+            ...hashed,
+            failedPinAttempts: 0,
+            totalFailedPinAttempts: 0,
+            tempLockedUntilMs: 0,
+            pinLockedOut: false,
+          },
         },
       }));
       persistAndSync(get());
-      get().showToast(`PIN ${role === 'maman' ? 'Maman' : 'Papa'} mis à jour`);
+      get().showToast(`PIN ${role === 'maman' ? 'Maman' : 'Papa'} mis à jour (chiffré)`);
       return true;
     },
 
     toggleParentBiometric: async (role) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
       const current = get().parents[role];
       if (!current.biometricEnabled) {
         if (!current.webAuthnCredentialId) {
@@ -1375,6 +1597,139 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       get().triggerNotification(`${item.type} de l’enfant`, item.text);
     },
 
+    setSelectedDocKidId: (kidId) => set({ selectedDocKidId: kidId || 'all' }),
+
+    addParentDocumentItem: ({ kidId, vaultDocId, mimeType, fileName, fileSize, label }) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return;
+      const cleanLabel = (label || fileName).trim().slice(0, 160);
+      const entry: ChildInboxItem = {
+        id: `inb_${Date.now()}`,
+        type: 'Document',
+        text: `Document : ${cleanLabel}`,
+        timestamp: new Date().toTimeString().slice(0, 5),
+        kidId,
+        vaultDocId,
+        mimeType,
+        fileName: cleanLabel,
+        fileSize,
+        read: true,
+      };
+      set((s) => ({
+        inbox: [entry, ...s.inbox],
+        hwLogs: [makeLog('SYNC', `Document coffre privé ajouté pour ${kidId} : ${cleanLabel}`), ...s.hwLogs].slice(0, 60),
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.upsertInboxItem(st.settings.familyId, entry);
+    },
+
+    reassignInboxDocumentKid: async (inboxId, kidId, vaultDocId) => {
+      const state = get();
+      if (!AuthService.isParentProfile(state.activeProfileId)) {
+        get().showToast('Seul un parent peut réaffecter un document.');
+        return false;
+      }
+      const targetKid = state.kids.find((k) => k.id === kidId);
+      if (!targetKid) {
+        get().showToast('Enfant introuvable.');
+        return false;
+      }
+      if (vaultDocId) {
+        const res = await DocumentVaultService.updatePrivateDocument(vaultDocId, { kidId });
+        if (!res.ok) {
+          get().showToast(res.error || 'Réaffectation refusée.');
+          return false;
+        }
+      }
+      set((s) => ({
+        inbox: s.inbox.map((m) => (m.id === inboxId ? { ...m, kidId } : m)),
+      }));
+      const st = get();
+      persistAndSync(st);
+      const updated = st.inbox.find((m) => m.id === inboxId);
+      if (updated) void firestoreSync.upsertInboxItem(st.settings.familyId, updated);
+      get().showToast(`Document associé à ${targetKid.name}`);
+      return true;
+    },
+
+    renameInboxDocument: async (inboxId, newLabel, vaultDocId) => {
+      const state = get();
+      if (!AuthService.isParentProfile(state.activeProfileId)) {
+        get().showToast('Seul un parent peut renommer un document.');
+        return false;
+      }
+      const cleanLabel = newLabel.trim().slice(0, 120);
+      if (!cleanLabel) {
+        get().showToast('Libellé requis.');
+        return false;
+      }
+      if (vaultDocId) {
+        const res = await DocumentVaultService.updatePrivateDocument(vaultDocId, {
+          displayName: cleanLabel,
+        });
+        if (!res.ok) {
+          get().showToast(res.error || 'Renommage refusé.');
+          return false;
+        }
+      }
+      set((s) => ({
+        inbox: s.inbox.map((m) =>
+          m.id === inboxId
+            ? { ...m, fileName: cleanLabel, text: `Document : ${cleanLabel}` }
+            : m,
+        ),
+      }));
+      const st = get();
+      persistAndSync(st);
+      const updated = st.inbox.find((m) => m.id === inboxId);
+      if (updated) void firestoreSync.upsertInboxItem(st.settings.familyId, updated);
+      get().showToast('Document renommé');
+      return true;
+    },
+
+    syncPrivateVaultDocuments: async () => {
+      const state = get();
+      const res = await DocumentVaultService.listPrivateDocuments(state.settings.familyId);
+      if (!res.ok || res.documents.length === 0) return;
+
+      const primaryKidId = state.kids[0]?.id || 'kid1';
+      let changed = false;
+      const existingByVaultId = new Map<string, ChildInboxItem>();
+      state.inbox.forEach((item) => {
+        if (item.vaultDocId) existingByVaultId.set(item.vaultDocId, item);
+      });
+
+      const merged = [...state.inbox];
+      for (const doc of res.documents) {
+        const existing = existingByVaultId.get(doc.docId);
+        if (!existing) {
+          merged.unshift({
+            id: `inb_vault_${doc.docId.slice(0, 8)}`,
+            type: 'Document',
+            text: `Document sécurisé : ${doc.displayName}`,
+            timestamp: doc.createdAt.slice(11, 16) || '00:00',
+            kidId: doc.kidId || primaryKidId,
+            vaultDocId: doc.docId,
+            mimeType: doc.mimeType,
+            fileName: doc.displayName,
+            fileSize: `${Math.max(1, Math.round(doc.sizeBytes / 1024))} Ko`,
+            read: true,
+          });
+          changed = true;
+        } else if (doc.kidId && existing.kidId !== doc.kidId) {
+          const idx = merged.findIndex((i) => i.id === existing.id);
+          if (idx >= 0) {
+            merged[idx] = { ...merged[idx], kidId: doc.kidId };
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        set({ inbox: merged });
+        persistAndSync(get());
+      }
+    },
+
     markInboxItemRead: (id) => {
       set((s) => ({
         inbox: s.inbox.map((m) => (m.id === id ? { ...m, read: true } : m)),
@@ -1383,6 +1738,135 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       persistAndSync(st);
       const updated = st.inbox.find((m) => m.id === id);
       if (updated) void firestoreSync.upsertInboxItem(st.settings.familyId, updated);
+    },
+
+    deleteInboxDocument: async (inboxId, vaultDocId) => {
+      const state = get();
+      if (!AuthService.isParentProfile(state.activeProfileId)) {
+        get().showToast('Seul un parent peut supprimer un document.');
+        return false;
+      }
+      if (vaultDocId) {
+        const res = await DocumentVaultService.deletePrivateDocument(vaultDocId);
+        if (!res.ok) {
+          get().showToast(res.error || 'Suppression refusée.');
+          return false;
+        }
+      }
+      set((s) => ({
+        inbox: s.inbox.filter((m) => m.id !== inboxId),
+      }));
+      const st = get();
+      persistAndSync(st);
+      void firestoreSync.removeInboxItem(st.settings.familyId, inboxId);
+      get().showToast('Document supprimé du coffre privé');
+      return true;
+    },
+
+    revokeRemoteSessions: async (sessionId, all = false) => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) return 0;
+      const familyId = get().settings.familyId;
+      const count = await SecureVaultService.revokeSession(familyId, sessionId, all);
+      if (all || (sessionId && sessionId === SecureVaultService.getCurrentSessionId())) {
+        set({
+          authStep: 'welcome',
+          activeProfileId: null,
+          pendingProfileId: null,
+        });
+      }
+      get().showToast(
+        count > 0
+          ? `${count} session(s) révoquée(s)`
+          : 'Session révoquée localement',
+      );
+      return count;
+    },
+
+    exportRgpdData: async () => {
+      const state = get();
+      if (!AuthService.isParentProfile(state.activeProfileId)) {
+        return { ok: false };
+      }
+      const serverExport = await SecureVaultService.exportServerRgpdData(state.settings.familyId);
+      const safeLocal = sanitizeSnapshotForLocalStore(pickPersisted(state));
+
+      const exportBundle = {
+        exportedAt: new Date().toISOString(),
+        regulation: 'RGPD (UE 2016/679) - Export des données personnelles CapKid',
+        familySettings: safeLocal.settings,
+        parents: {
+          maman: {
+            name: safeLocal.parents.maman.name,
+            oauthProvider: safeLocal.parents.maman.oauthProvider,
+            oauthEmail: safeLocal.parents.maman.oauthEmail,
+            biometricEnabled: safeLocal.parents.maman.biometricEnabled,
+          },
+          papa: {
+            name: safeLocal.parents.papa.name,
+            oauthProvider: safeLocal.parents.papa.oauthProvider,
+            oauthEmail: safeLocal.parents.papa.oauthEmail,
+            biometricEnabled: safeLocal.parents.papa.biometricEnabled,
+          },
+        },
+        kids: safeLocal.kids.map((k) => ({ id: k.id, name: k.name, createdAt: k.createdAt })),
+        events: safeLocal.events,
+        routines: safeLocal.routines,
+        kidActivities: safeLocal.kidActivities,
+        inbox: safeLocal.inbox.map(({ filePreviewUrl: _omit, ...rest }) => rest),
+        devices: safeLocal.devices.map((d) => ({
+          name: d.name,
+          platform: d.platform,
+          transport: d.transport,
+        })),
+        serverSecurityArchive: serverExport ?? undefined,
+      };
+
+      const fileName = `capkid-export-rgpd-${new Date().toISOString().slice(0, 10)}.json`;
+      if (typeof document !== 'undefined') {
+        const blob = new Blob([JSON.stringify(exportBundle, null, 2)], {
+          type: 'application/json',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }
+      get().showToast('Export RGPD téléchargé (données & audit)');
+      return { ok: true, fileName };
+    },
+
+    eraseAllUserData: async () => {
+      if (!AuthService.isParentProfile(get().activeProfileId)) {
+        get().showToast('Seul un parent connecté peut effacer les données.');
+        return;
+      }
+      const familyId = get().settings.familyId;
+      await SecureVaultService.eraseServerRgpdData(familyId);
+      await firestoreSync.deleteFamilyCloudData(familyId);
+      await FirebaseAuthService.signOutSession();
+      await SecureVaultService.clearVault();
+      await OfflineDbService.eraseAll();
+      StorageService.clear();
+
+      const fresh = createInitialCapKidData();
+      applyThemeToDom(fresh.settings.theme);
+      set({
+        ...fresh,
+        authStep: 'welcome',
+        pendingProfileId: null,
+        activeProfileId: null,
+        parentTab: 'agenda',
+        kidTab: 'routines',
+        selectedRoutineKidId: fresh.kids[0]?.id || 'kid1',
+        selectedDocKidId: 'all',
+        cloudSyncStatus: 'offline',
+        hwLogs: [makeLog('AUTH', 'Effacement RGPD complet exécuté (local, cloud et coffre privé)')],
+      });
+      get().showToast('Toutes les données et fichiers ont été définitivement supprimés');
     },
 
     setTimerSeconds: (seconds, fromHardwareEncoder = false) => {
@@ -1644,6 +2128,20 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
       })),
 
     resetDemo: () => {
+      const state = get();
+      const anyParentVerified = state.parents.maman.firstLoginDone || state.parents.papa.firstLoginDone;
+      const anyParentLocked = Boolean(
+        state.parents.maman.pinLockedOut ||
+          state.parents.papa.pinLockedOut ||
+          (state.parents.maman.tempLockedUntilMs ?? 0) > Date.now() ||
+          (state.parents.papa.tempLockedUntilMs ?? 0) > Date.now(),
+      );
+      const isParentActive =
+        state.authStep === 'active' && AuthService.isParentProfile(state.activeProfileId);
+      if (anyParentLocked || (anyParentVerified && !isParentActive)) {
+        get().showToast('Réinitialisation bloquée : déverrouillez d’abord un profil parent.');
+        return;
+      }
       StorageService.clear();
       firestoreSync.unsubscribe();
       const fresh = createInitialCapKidData();
@@ -1656,6 +2154,7 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
         parentTab: 'agenda',
         kidTab: 'routines',
         selectedRoutineKidId: fresh.kids[0]?.id || 'kid1',
+        selectedDocKidId: 'all',
         cloudSyncStatus: 'offline',
         ble: {
           mode: 'simulator',

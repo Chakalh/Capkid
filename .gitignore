@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+android/
+ios/
+build-ios/
+*.apk
+*.ipa
+.private-vault/
+

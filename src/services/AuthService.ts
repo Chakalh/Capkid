@@ -1,13 +1,25 @@
 import type { ChildAccount, OAuthProvider, ParentRole, ProfileId, UserProfile } from '../types/capkid';
-import { WebAuthnBiometricService } from './WebAuthnBiometricService.ts';
+import { generatePinSalt, hashPinSync, isWeakPin, verifyPinHashSync } from './PinCrypto';
+import { WebAuthnBiometricService } from './WebAuthnBiometricService';
 
 export const MAX_PARENT_PIN_ATTEMPTS = 5;
+export const TEMP_LOCK_DURATION_MS = 5 * 60 * 1000;
+export const HARD_LOCK_TOTAL_FAILURES = 10;
 
 export interface AuthVerificationResult {
   success: boolean;
   reason?: string;
+  tempLocked?: boolean;
   lockedOut?: boolean;
+  retryAfterSec?: number;
   attemptsRemaining?: number;
+}
+
+function matchesStoredPin(enteredPin: string, record: { pinSalt?: string; pinHash?: string }): boolean {
+  if (record.pinHash && record.pinSalt) {
+    return verifyPinHashSync(enteredPin, record.pinSalt, record.pinHash);
+  }
+  return false;
 }
 
 export const AuthService = {
@@ -29,20 +41,45 @@ export const AuthService = {
     return /^\d{4}$/.test(pin.trim());
   },
 
+  isWeakPin(pin: string): boolean {
+    return isWeakPin(pin);
+  },
+
+  createHashedPinFields(pin: string): { pin: string; pinSalt: string; pinHash: string } {
+    const clean = pin.trim();
+    const pinSalt = generatePinSalt();
+    const pinHash = hashPinSync(clean, pinSalt);
+    return { pin: '', pinSalt, pinHash };
+  },
+
   verifyPin(
     profileId: ProfileId,
     enteredPin: string,
     parents: Record<ParentRole, UserProfile>,
     kids: ChildAccount[],
+    nowMs = Date.now(),
   ): AuthVerificationResult {
     if (this.isParentProfile(profileId)) {
       const parent = parents[profileId];
-      if (parent.pinLockedOut || parent.failedPinAttempts >= MAX_PARENT_PIN_ATTEMPTS) {
+      const totalFailures = parent.totalFailedPinAttempts ?? parent.failedPinAttempts ?? 0;
+
+      if (parent.pinLockedOut || totalFailures >= HARD_LOCK_TOTAL_FAILURES) {
         return {
           success: false,
           lockedOut: true,
           attemptsRemaining: 0,
-          reason: 'Profil verrouillé après 5 essais. Vérification Google ou Apple requise.',
+          reason: 'Trop d’échecs : reconnexion complète Google ou Apple requise.',
+        };
+      }
+
+      if (parent.tempLockedUntilMs && parent.tempLockedUntilMs > nowMs) {
+        const retryAfterSec = Math.max(1, Math.ceil((parent.tempLockedUntilMs - nowMs) / 1000));
+        return {
+          success: false,
+          tempLocked: true,
+          retryAfterSec,
+          attemptsRemaining: 0,
+          reason: `Verrouillage temporaire actif (${Math.ceil(retryAfterSec / 60)} min). Réessayez plus tard.`,
         };
       }
 
@@ -50,20 +87,39 @@ export const AuthService = {
         return { success: false, reason: 'Le code PIN doit contenir exactement 4 chiffres.' };
       }
 
-      if (parent.pin === enteredPin) {
+      if (matchesStoredPin(enteredPin, parent)) {
         return { success: true, attemptsRemaining: MAX_PARENT_PIN_ATTEMPTS };
       }
 
-      const nextAttempts = parent.failedPinAttempts + 1;
-      const lockedOut = nextAttempts >= MAX_PARENT_PIN_ATTEMPTS;
-      const remaining = Math.max(0, MAX_PARENT_PIN_ATTEMPTS - nextAttempts);
+      const cooldownExpired = Boolean(parent.tempLockedUntilMs && parent.tempLockedUntilMs <= nowMs);
+      const prevConsecutive = cooldownExpired ? 0 : parent.failedPinAttempts ?? 0;
+      const nextConsecutive = prevConsecutive + 1;
+      const nextTotal = totalFailures + 1;
+
+      if (nextTotal >= HARD_LOCK_TOTAL_FAILURES) {
+        return {
+          success: false,
+          lockedOut: true,
+          attemptsRemaining: 0,
+          reason: 'Trop d’échecs : reconnexion complète Google ou Apple obligatoire.',
+        };
+      }
+
+      if (nextConsecutive >= MAX_PARENT_PIN_ATTEMPTS) {
+        return {
+          success: false,
+          tempLocked: true,
+          retryAfterSec: Math.ceil(TEMP_LOCK_DURATION_MS / 1000),
+          attemptsRemaining: 0,
+          reason: '5 essais incorrects : blocage temporaire de 5 minutes.',
+        };
+      }
+
+      const remaining = Math.max(0, MAX_PARENT_PIN_ATTEMPTS - nextConsecutive);
       return {
         success: false,
-        lockedOut,
         attemptsRemaining: remaining,
-        reason: lockedOut
-          ? '5 essais incorrects : vérification d’identité OAuth requise.'
-          : `Code PIN incorrect (${remaining} essai${remaining > 1 ? 's' : ''} restant${remaining > 1 ? 's' : ''}).`,
+        reason: `Code PIN incorrect (${remaining} essai${remaining > 1 ? 's' : ''} restant${remaining > 1 ? 's' : ''}).`,
       };
     }
 
@@ -75,17 +131,74 @@ export const AuthService = {
     if (!child) {
       return { success: false, reason: 'Profil enfant introuvable.' };
     }
-    return child.pin === enteredPin
-      ? { success: true }
-      : { success: false, reason: 'Code PIN enfant incorrect.' };
+    if (child.tempLockedUntilMs && child.tempLockedUntilMs > nowMs) {
+      const retryAfterSec = Math.max(1, Math.ceil((child.tempLockedUntilMs - nowMs) / 1000));
+      return {
+        success: false,
+        tempLocked: true,
+        retryAfterSec,
+        attemptsRemaining: 0,
+        reason: `Espace enfant verrouillé temporairement (${Math.ceil(retryAfterSec / 60)} min).`,
+      };
+    }
+    if (matchesStoredPin(enteredPin, child)) {
+      return { success: true, attemptsRemaining: MAX_PARENT_PIN_ATTEMPTS };
+    }
+    const cooldownExpired = Boolean(child.tempLockedUntilMs && child.tempLockedUntilMs <= nowMs);
+    const prevConsecutive = cooldownExpired ? 0 : child.failedPinAttempts ?? 0;
+    const nextConsecutive = prevConsecutive + 1;
+    if (nextConsecutive >= MAX_PARENT_PIN_ATTEMPTS) {
+      return {
+        success: false,
+        tempLocked: true,
+        retryAfterSec: Math.ceil(TEMP_LOCK_DURATION_MS / 1000),
+        attemptsRemaining: 0,
+        reason: '5 essais incorrects : blocage temporaire de 5 minutes.',
+      };
+    }
+    const remaining = Math.max(0, MAX_PARENT_PIN_ATTEMPTS - nextConsecutive);
+    return {
+      success: false,
+      attemptsRemaining: remaining,
+      reason: `Code PIN enfant incorrect (${remaining} essai${remaining > 1 ? 's' : ''} restant${remaining > 1 ? 's' : ''}).`,
+    };
   },
 
-  applyFailedPinAttempt(profile: UserProfile): UserProfile {
-    const nextAttempts = Math.min(MAX_PARENT_PIN_ATTEMPTS, (profile.failedPinAttempts ?? 0) + 1);
+  applyFailedPinAttempt(profile: UserProfile, nowMs = Date.now()): UserProfile {
+    if (profile.pinLockedOut) return profile;
+    const cooldownExpired = Boolean(profile.tempLockedUntilMs && profile.tempLockedUntilMs <= nowMs);
+    const prevConsecutive = cooldownExpired ? 0 : profile.failedPinAttempts ?? 0;
+    const prevTotal = profile.totalFailedPinAttempts ?? profile.failedPinAttempts ?? 0;
+
+    const nextConsecutive = prevConsecutive + 1;
+    const nextTotal = prevTotal + 1;
+
+    if (nextTotal >= HARD_LOCK_TOTAL_FAILURES) {
+      return {
+        ...profile,
+        failedPinAttempts: MAX_PARENT_PIN_ATTEMPTS,
+        totalFailedPinAttempts: nextTotal,
+        tempLockedUntilMs: 0,
+        pinLockedOut: true,
+      };
+    }
+
+    if (nextConsecutive >= MAX_PARENT_PIN_ATTEMPTS) {
+      return {
+        ...profile,
+        failedPinAttempts: MAX_PARENT_PIN_ATTEMPTS,
+        totalFailedPinAttempts: nextTotal,
+        tempLockedUntilMs: nowMs + TEMP_LOCK_DURATION_MS,
+        pinLockedOut: false,
+      };
+    }
+
     return {
       ...profile,
-      failedPinAttempts: nextAttempts,
-      pinLockedOut: nextAttempts >= MAX_PARENT_PIN_ATTEMPTS,
+      failedPinAttempts: nextConsecutive,
+      totalFailedPinAttempts: nextTotal,
+      tempLockedUntilMs: 0,
+      pinLockedOut: false,
     };
   },
 
@@ -93,7 +206,35 @@ export const AuthService = {
     return {
       ...profile,
       failedPinAttempts: 0,
+      totalFailedPinAttempts: 0,
+      tempLockedUntilMs: 0,
       pinLockedOut: false,
+    };
+  },
+
+  applyFailedChildPinAttempt(child: ChildAccount, nowMs = Date.now()): ChildAccount {
+    const cooldownExpired = Boolean(child.tempLockedUntilMs && child.tempLockedUntilMs <= nowMs);
+    const prevConsecutive = cooldownExpired ? 0 : child.failedPinAttempts ?? 0;
+    const nextConsecutive = prevConsecutive + 1;
+    if (nextConsecutive >= MAX_PARENT_PIN_ATTEMPTS) {
+      return {
+        ...child,
+        failedPinAttempts: MAX_PARENT_PIN_ATTEMPTS,
+        tempLockedUntilMs: nowMs + TEMP_LOCK_DURATION_MS,
+      };
+    }
+    return {
+      ...child,
+      failedPinAttempts: nextConsecutive,
+      tempLockedUntilMs: 0,
+    };
+  },
+
+  resetChildPinLockout(child: ChildAccount): ChildAccount {
+    return {
+      ...child,
+      failedPinAttempts: 0,
+      tempLockedUntilMs: 0,
     };
   },
 
@@ -102,7 +243,7 @@ export const AuthService = {
     authenticatedUid: string,
     authenticatedEmail: string,
   ): boolean {
-    if (!profile.firebaseUid && !profile.oauthEmail) return true;
+    if (!profile.firebaseUid && !profile.oauthEmail) return false;
     if (profile.firebaseUid && profile.firebaseUid === authenticatedUid) return true;
     if (
       profile.oauthEmail &&
@@ -127,6 +268,8 @@ export const AuthService = {
       oauthEmail: meta?.email ?? profile.oauthEmail,
       oauthDisplayName: meta?.displayName ?? profile.oauthDisplayName,
       failedPinAttempts: 0,
+      totalFailedPinAttempts: 0,
+      tempLockedUntilMs: 0,
       pinLockedOut: false,
     };
   },
@@ -156,12 +299,21 @@ export const AuthService = {
   async verifyBiometric(
     profile: UserProfile,
     method: 'Face ID' | 'Touch ID / Empreinte',
+    nowMs = Date.now(),
   ): Promise<AuthVerificationResult> {
-    if (profile.pinLockedOut || profile.failedPinAttempts >= MAX_PARENT_PIN_ATTEMPTS) {
+    const totalFailures = profile.totalFailedPinAttempts ?? profile.failedPinAttempts ?? 0;
+    if (profile.pinLockedOut || totalFailures >= HARD_LOCK_TOTAL_FAILURES) {
       return {
         success: false,
         lockedOut: true,
-        reason: 'Biométrie bloquée après 5 échecs PIN. Vérification OAuth requise.',
+        reason: 'Biométrie bloquée après trop d’échecs. Vérification Google ou Apple requise.',
+      };
+    }
+    if (profile.tempLockedUntilMs && profile.tempLockedUntilMs > nowMs) {
+      return {
+        success: false,
+        tempLocked: true,
+        reason: 'Profil verrouillé temporairement. Patientez avant de réessayer.',
       };
     }
     if (!profile.biometricEnabled) {

@@ -26,7 +26,7 @@ export const ParentRoutinesTab: React.FC = () => {
 
   const [showQuickAddKid, setShowQuickAddKid] = useState(false);
   const [newKidName, setNewKidName] = useState('');
-  const [newKidPin, setNewKidPin] = useState('0000');
+  const [newKidPin, setNewKidPin] = useState('');
   const [newKidAvatar, setNewKidAvatar] = useState('👧');
 
   const [editingStepId, setEditingStepId] = useState<string | null>(null);
@@ -61,16 +61,16 @@ export const ParentRoutinesTab: React.FC = () => {
     setNewTitle('');
   };
 
-  const handleQuickCreateKid = (e: React.FormEvent) => {
+  const handleQuickCreateKid = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (createKidAccount(newKidName, newKidPin, newKidAvatar)) {
+    if (await createKidAccount(newKidName, newKidPin, newKidAvatar)) {
       const latestKids = useCapKidStore.getState().kids;
       const created = latestKids[latestKids.length - 1];
       if (created) {
         setSelectedRoutineKidId(created.id);
       }
       setNewKidName('');
-      setNewKidPin('0000');
+      setNewKidPin('');
       setShowQuickAddKid(false);
     }
   };
@@ -187,13 +187,15 @@ export const ParentRoutinesTab: React.FC = () => {
                 className="flex-1 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-medium text-slate-900 dark:text-slate-100"
               />
               <input
-                type="text"
+                type="password"
+                inputMode="numeric"
+                autoComplete="new-password"
                 maxLength={4}
                 value={newKidPin}
                 onChange={(e) => setNewKidPin(e.target.value.replace(/\D/g, ''))}
-                placeholder="PIN"
+                placeholder="PIN (4)"
                 aria-label="Code PIN à 4 chiffres"
-                className="w-20 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-center font-mono text-xs text-slate-900 dark:text-slate-100"
+                className="w-24 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-center font-mono text-xs text-slate-900 dark:text-slate-100"
               />
               <button
                 type="submit"

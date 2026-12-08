@@ -102,12 +102,15 @@
     },
     "FamilyInboxItem": {
       "title": "FamilyInboxItem",
-      "description": "Message, note, activity, or document sent from the Child space to Parents.",
+      "description": "Message, note, activity, or document sent between Child and Parent spaces.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorizedUids": { "type": "array" },
+        "kidId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vaultDocId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mimeType": { "type": "string", "maxLength": 80 },
         "type": { "type": "string", "enum": ["Note", "Message", "Activité", "Document"] },
         "text": { "type": "string", "minLength": 1, "maxLength": 500 },
         "timestamp": { "type": "string", "maxLength": 20 },
