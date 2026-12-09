@@ -46,14 +46,14 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
       - name: Install & build web assets
         run: |
           npm install --no-audit --no-fund
           npm run build
       - name: Add Capacitor Android project
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save @capacitor/core@8.6.3 @capacitor/cli@8.6.3 @capacitor/android@8.6.3
           npx cap add android
           node scripts/configure-mobile.mjs android
           npx cap sync android
@@ -83,7 +83,7 @@ jobs:
           npm run build
       - name: Add Capacitor Apple iOS project
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios
+          npm install --no-save @capacitor/core@8.6.3 @capacitor/cli@8.6.3 @capacitor/ios@8.6.3
           npx cap add ios
           node scripts/configure-mobile.mjs ios
           npx cap sync ios

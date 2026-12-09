@@ -86,7 +86,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: process.env.ENABLE_HMR === 'true' && process.env.DISABLE_HMR !== 'true',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like
