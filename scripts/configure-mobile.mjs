@@ -176,9 +176,25 @@ function configureIosInfoPlist(root) {
     'AppIcon.appiconset',
     'AppIcon-512@2x.png',
   );
-  const srcIcon = path.join(root, 'public', 'pwa-512x512.png');
+  const srcIcon = path.join(root, 'public', 'apple-icon-1024.png');
   if (fs.existsSync(path.dirname(appIcon1024)) && fs.existsSync(srcIcon)) {
-    fs.copyFileSync(srcIcon, appIcon1024);
+    const buf = fs.readFileSync(srcIcon);
+    const isPng =
+      buf.length >= 24 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47;
+    const width = isPng ? buf.readUInt32BE(16) : 0;
+    const height = isPng ? buf.readUInt32BE(20) : 0;
+    if (width === 1024 && height === 1024) {
+      fs.copyFileSync(srcIcon, appIcon1024);
+      console.log('[configure-mobile] Icône Apple iOS 1024x1024 appliquée.');
+    } else {
+      console.warn(
+        `[configure-mobile] public/apple-icon-1024.png ignorée (dimensions ${width}x${height} au lieu de 1024x1024).`,
+      );
+    }
   }
 }
 

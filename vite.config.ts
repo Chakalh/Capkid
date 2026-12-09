@@ -52,7 +52,7 @@ export default defineConfig(() => {
           importScripts: ['/sw-push.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/assets/aistudio/**'],
+          globIgnores: ['**/assets/aistudio/**', '**/apple-icon-1024.png'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {

@@ -815,6 +815,13 @@ test('Security (Android & Apple iOS): Capacitor config and native manifest/plist
   const swContent = fs.readFileSync(path.resolve(process.cwd(), 'public/sw-push.js'), 'utf8');
   assert.ok(swContent.includes('event.origin !== self.location.origin'));
   assert.ok(swContent.includes('clampNotificationText'));
+
+  // Apple iOS 1024x1024 opaque RGB AppIcon validation (prevents Xcode actool failure)
+  const appleIconBuf = fs.readFileSync(path.resolve(process.cwd(), 'public/apple-icon-1024.png'));
+  assert.equal(appleIconBuf.subarray(0, 4).toString('hex'), '89504e47');
+  assert.equal(appleIconBuf.readUInt32BE(16), 1024);
+  assert.equal(appleIconBuf.readUInt32BE(20), 1024);
+  assert.equal(appleIconBuf[25], 2);
 });
 
 test('Security: backend enforces session familyId scope isolation and blocks personal familyId pre-claim hijack', async () => {
