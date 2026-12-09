@@ -84,7 +84,7 @@ jobs:
       - name: Add Capacitor Apple iOS project
         run: |
           npm install --no-save @capacitor/core@8.6.3 @capacitor/cli@8.6.3 @capacitor/ios@8.6.3
-          npx cap add ios
+          npx cap add ios --packagemanager CocoaPods
           node scripts/configure-mobile.mjs ios
           npx cap sync ios
       - name: Install CocoaPods if present
@@ -100,14 +100,22 @@ jobs:
               -scheme App \
               -configuration Release \
               -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
               CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              ENABLE_USER_SCRIPT_SANDBOXING=NO \
               archive -archivePath build-ios/CapKid.xcarchive
           else
             xcodebuild -project ios/App/App.xcodeproj \
               -scheme App \
               -configuration Release \
               -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
               CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              ENABLE_USER_SCRIPT_SANDBOXING=NO \
               archive -archivePath build-ios/CapKid.xcarchive
           fi
           cp -R build-ios/CapKid.xcarchive/Products/Applications/App.app build-ios/Payload/
