@@ -105,6 +105,10 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const leakedAiStudioDir = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(leakedAiStudioDir)) {
+            fs.rmSync(leakedAiStudioDir, {recursive: true, force: true});
+          }
         },
       },
     ],

@@ -110,7 +110,11 @@
         "authorizedUids": { "type": "array" },
         "kidId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "vaultDocId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "mimeType": { "type": "string", "maxLength": 80 },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"],
+          "maxLength": 80
+        },
         "type": { "type": "string", "enum": ["Note", "Message", "Activité", "Document"] },
         "text": { "type": "string", "minLength": 1, "maxLength": 500 },
         "timestamp": { "type": "string", "maxLength": 20 },

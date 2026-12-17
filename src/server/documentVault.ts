@@ -68,10 +68,10 @@ function ensureVaultDirectory(): void {
 }
 
 export function detectMimeFromMagicBytes(buf: Buffer): AllowedVaultMime | null {
-  if (!buf || buf.length < 8) return null;
+  if (!buf || buf.length < 8 || buf.length > VAULT_MAX_BYTES) return null;
 
   // Guard against embedded SVG / HTML / Script payloads masquerading with trailing headers
-  const headText = buf.subarray(0, Math.min(buf.length, 512)).toString('utf8').trimStart().toLowerCase();
+  const headText = buf.subarray(0, Math.min(buf.length, 4096)).toString('utf8').trimStart().toLowerCase();
   if (
     headText.startsWith('<svg') ||
     headText.startsWith('<?xml') ||
@@ -80,6 +80,12 @@ export function detectMimeFromMagicBytes(buf: Buffer): AllowedVaultMime | null {
     headText.startsWith('<script') ||
     /<(svg|script|iframe|object|embed)\b/i.test(headText)
   ) {
+    return null;
+  }
+
+  // Reject polyglot active HTML/script markers anywhere in the uploaded payload
+  const fullLatin1 = buf.toString('latin1');
+  if (/<(script|iframe|object|embed|svg)\b/i.test(fullLatin1)) {
     return null;
   }
 
@@ -117,8 +123,11 @@ export function detectMimeFromMagicBytes(buf: Buffer): AllowedVaultMime | null {
     return 'image/webp';
   }
 
-  // PDF: %PDF-
+  // PDF: %PDF- (reject active/scriptable PDF dictionaries such as /JavaScript, /JS, /OpenAction, /AA, /Launch)
   if (buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+    if (/\/(JavaScript|JS|OpenAction|AA|Launch|RichMedia|EmbeddedFile)\b/i.test(fullLatin1)) {
+      return null;
+    }
     return 'application/pdf';
   }
 
@@ -132,7 +141,9 @@ export function sanitizeDisplayFileName(rawName: string, fallbackExt: string): s
     .replace(/^\.+/, '')
     .replace(/\.{2,}/g, '.')
     .slice(0, 100);
-  return clean || `document.${fallbackExt}`;
+  const parsed = path.parse(clean || `document.${fallbackExt}`);
+  const safeStem = (parsed.name || 'document').replace(/^\.+/, '').slice(0, Math.max(1, 100 - fallbackExt.length - 1));
+  return `${safeStem || 'document'}.${fallbackExt}`;
 }
 
 export function validateAndStorePrivateDocument(params: {
@@ -259,7 +270,7 @@ export function authorizeDocumentAccess(
   if (action === 'update' && callerRole === 'kid') {
     return { ok: false, status: 403, error: 'Seul un parent peut modifier ou réaffecter ce document.' };
   }
-  if (action === 'delete' && callerRole === 'kid' && record.ownerUid !== callerUid) {
+  if (action === 'delete' && callerRole === 'kid') {
     return { ok: false, status: 403, error: 'Seul un parent peut supprimer ce document.' };
   }
   return { ok: true, record };

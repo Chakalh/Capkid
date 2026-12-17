@@ -784,10 +784,14 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
           parentTab: 'agenda',
         }));
         persistAndSync(get());
+        get().showToast('Accès configuré avec votre code PIN');
       } else {
-        set({ authStep: 'active' });
+        set({
+          authStep: 'welcome',
+          activeProfileId: null,
+          pendingProfileId: null,
+        });
       }
-      get().showToast('Accès configuré avec votre code PIN');
     },
 
     quickOpenKid: () => {
@@ -1250,6 +1254,11 @@ export const useCapKidStore = create<CapKidStore>((set, get) => {
     },
 
     discoverAndPairBluetoothDevice: async (mode = 'capkid') => {
+      if (get().authStep === 'active' && !AuthService.isParentProfile(get().activeProfileId)) {
+        const msg = 'Seul un parent peut associer un périphérique Bluetooth.';
+        get().showToast(msg);
+        return { connected: false, message: msg };
+      }
       const res = await BleManagerService.scanNearbyBluetoothDevice({
         mode,
         uuids: get().bleUuids,

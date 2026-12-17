@@ -38,8 +38,10 @@ service cloud.firestore {
     }
 
     function canClaimFamilyId(familyId) {
-      return !familyId.matches('^famille-[a-zA-Z0-9_\\-]{12}$')
-        || (request.auth.uid.size() >= 12 && familyId == ('famille-' + request.auth.uid[0:12]));
+      return familyId.size() >= 8
+        && !(familyId.lower() in ['famille-capkid-demo', 'admin', 'administrator', 'test', 'demo', 'default', 'public', 'root', 'system', 'null', 'undefined'])
+        && (!familyId.lower().matches('^famille-[a-z0-9_\\-]{12}$')
+            || (request.auth.uid.size() >= 12 && familyId == ('famille-' + request.auth.uid[0:12])));
     }
 
     function isValidUserAccount(data) {
@@ -51,6 +53,7 @@ service cloud.firestore {
         && data.provider in ['google.com', 'apple.com']
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('email' in request.auth.token) || !(request.auth.token.email is string) || data.email.lower() == request.auth.token.email.lower())
         && isValidId(data.familyId)
         && data.linkedAt is string && data.linkedAt.size() >= 10 && data.linkedAt.size() <= 40;
     }
@@ -58,7 +61,7 @@ service cloud.firestore {
     function isValidFamilyWorkspace(data, familyId) {
       return data.keys().hasAll(['familyId', 'ownerUid', 'authorizedUids', 'familyMode', 'custodyParent', 'schoolZone', 'watchPrivacy', 'updatedAt'])
         && data.keys().hasOnly(['familyId', 'ownerUid', 'authorizedUids', 'familyMode', 'custodyParent', 'schoolZone', 'watchPrivacy', 'updatedAt'])
-        && isValidId(data.familyId) && data.familyId == familyId && familyId != 'famille-capkid-demo'
+        && isValidId(data.familyId) && data.familyId == familyId && familyId.lower() != 'famille-capkid-demo'
         && isValidId(data.ownerUid)
         && isValidAuthorizedUids(data.authorizedUids)
         && data.familyMode in ['together', 'alternating']
@@ -104,7 +107,7 @@ service cloud.firestore {
         && isValidAuthorizedUids(data.authorizedUids)
         && (!('kidId' in data) || isValidId(data.kidId))
         && (!('vaultDocId' in data) || isValidId(data.vaultDocId))
-        && (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 80))
+        && (!('mimeType' in data) || data.mimeType in ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'])
         && data.type in ['Note', 'Message', 'Activité', 'Document']
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
         && data.timestamp is string && data.timestamp.size() >= 3 && data.timestamp.size() <= 20
@@ -130,13 +133,13 @@ service cloud.firestore {
         && isValidUserAccount(incoming())
         && incoming().uid == existing().uid
         && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'provider', 'displayName', 'email', 'familyId', 'linkedAt']);
-      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
     }
 
     match /families/{familyId} {
       allow get: if isSignedIn()
         && isValidId(familyId)
-        && (resource == null || request.auth.uid in existing().authorizedUids);
+        && ((resource == null && isVerifiedUser() && canClaimFamilyId(familyId)) || request.auth.uid in existing().authorizedUids);
       allow list: if isSignedIn() && request.auth.uid in resource.data.authorizedUids;
       allow create: if isVerifiedUser()
         && isValidId(familyId)
@@ -157,7 +160,7 @@ service cloud.firestore {
 
       match /events/{eventId} {
         allow get: if isValidId(eventId) && isFamilyAuthorized(familyId);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.authorizedUids;
+        allow list: if isFamilyAuthorized(familyId) && request.auth.uid in resource.data.authorizedUids;
         allow create: if isVerifiedUser()
           && isValidId(eventId)
           && isFamilyAuthorized(familyId)
@@ -178,7 +181,7 @@ service cloud.firestore {
 
       match /routines/{stepId} {
         allow get: if isValidId(stepId) && isFamilyAuthorized(familyId);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.authorizedUids;
+        allow list: if isFamilyAuthorized(familyId) && request.auth.uid in resource.data.authorizedUids;
         allow create: if isVerifiedUser()
           && isValidId(stepId)
           && isFamilyAuthorized(familyId)
@@ -199,7 +202,7 @@ service cloud.firestore {
 
       match /inbox/{itemId} {
         allow get: if isValidId(itemId) && isFamilyAuthorized(familyId);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.authorizedUids;
+        allow list: if isFamilyAuthorized(familyId) && request.auth.uid in resource.data.authorizedUids;
         allow create: if isVerifiedUser()
           && isValidId(itemId)
           && isFamilyAuthorized(familyId)
@@ -212,6 +215,7 @@ service cloud.firestore {
           && isValidInboxItem(incoming(), itemId)
           && incoming().ownerUid == existing().ownerUid
           && incoming().id == existing().id
+          && incoming().authorizedUids == existing().authorizedUids
           && existing().ownerUid in incoming().authorizedUids
           && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'kidId', 'fileName', 'text']);
         allow delete: if isVerifiedUser() && isValidId(itemId) && isFamilyAuthorized(familyId);

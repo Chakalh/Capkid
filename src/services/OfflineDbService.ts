@@ -1,4 +1,5 @@
 import type { CapKidPersistedData } from '../types/capkid';
+import { sanitizeSyncPayload } from './SecuritySanitizer';
 import { sanitizeSnapshotForLocalStore } from './StorageService';
 
 const DB_NAME = 'capkid_offline_db';
@@ -74,8 +75,9 @@ export const OfflineDbService = {
         const tx = db.transaction(STORE_SNAPSHOT, 'readonly');
         const req = tx.objectStore(STORE_SNAPSHOT).get('primary');
         req.onsuccess = () => {
-          const rec = req.result as { data?: CapKidPersistedData } | undefined;
-          resolve(rec?.data ? sanitizeSnapshotForLocalStore(rec.data) : null);
+          const rec = req.result as { data?: unknown } | undefined;
+          const verified = rec?.data ? sanitizeSyncPayload(rec.data) : null;
+          resolve(verified ? sanitizeSnapshotForLocalStore(verified) : null);
         };
         req.onerror = () => resolve(null);
       } catch {

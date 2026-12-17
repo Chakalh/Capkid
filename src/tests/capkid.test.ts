@@ -925,6 +925,148 @@ test('Security: child PIN lockout, plaintext PIN rejection, strict family rehydr
   assert.equal(useCapKidStore.getState().parents.maman.pinLockedOut, true);
 });
 
+test('Red-Team Regression: kid privilege escalation, polyglot/PDF exploits, state poisoning, and fail-closed guards are blocked', async () => {
+  const {
+    authorizeDocumentAccess,
+    detectMimeFromMagicBytes,
+    eraseFamilyDocuments,
+    updatePrivateDocumentMetadata,
+    validateAndStorePrivateDocument,
+  } = await import('../server/documentVault.ts');
+  const { canBootstrapPersonalFamilyId } = await import('../server/sessionSecurity.ts');
+  const { sanitizeHttpUrl, sanitizeSyncPayload } = await import('../services/SecuritySanitizer.ts');
+  const { sanitizeSnapshotForLocalStore } = await import('../services/StorageService.ts');
+  const { useCapKidStore } = await import('../store/useCapKidStore.ts');
+
+  // 1. Kid session sharing parent ownerUid must NOT delete or update vault docs
+  const cleanPng = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+  ]);
+  const upload = validateAndStorePrivateDocument({
+    familyId: 'famille-redteam-test',
+    ownerUid: 'uid-shared-parent',
+    authorizedUids: ['uid-shared-parent'],
+    claimedMimeType: 'image/png',
+    claimedFileName: 'ordonnance.png',
+    buffer: cleanPng,
+  });
+  assert.equal(upload.ok, true);
+  if (!upload.ok) return;
+
+  const kidDeleteOwnUid = authorizeDocumentAccess(
+    upload.record.docId,
+    'uid-shared-parent',
+    'kid',
+    'delete',
+    'famille-redteam-test',
+  );
+  assert.equal(kidDeleteOwnUid.ok, false);
+  if (!kidDeleteOwnUid.ok) assert.equal(kidDeleteOwnUid.status, 403);
+
+  const kidUpdateOwnUid = authorizeDocumentAccess(
+    upload.record.docId,
+    'uid-shared-parent',
+    'kid',
+    'update',
+    'famille-redteam-test',
+  );
+  assert.equal(kidUpdateOwnUid.ok, false);
+
+  // 2. Renaming a vault file to .html must preserve stored MIME extension (.png)
+  const renamed = updatePrivateDocumentMetadata(upload.record.docId, {
+    displayName: 'payload.html',
+  });
+  assert.ok(renamed);
+  assert.equal(renamed.displayName, 'payload.png');
+  eraseFamilyDocuments('famille-redteam-test');
+
+  // 3. Reject active PDF JavaScript/OpenAction payloads and PNG+script polyglots
+  const activePdf = Buffer.from(
+    '%PDF-1.7\n1 0 obj\n<< /Type /Catalog /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >>\nendobj',
+    'utf8',
+  );
+  assert.equal(detectMimeFromMagicBytes(activePdf), null);
+
+  const polyglotPng = Buffer.concat([cleanPng, Buffer.from('<script>alert(1)</script>', 'utf8')]);
+  assert.equal(detectMimeFromMagicBytes(polyglotPng), null);
+
+  // 4. Reject weak/reserved custom familyId claims
+  assert.equal(canBootstrapPersonalFamilyId('admin', 'uid-attacker-1234'), false);
+  assert.equal(canBootstrapPersonalFamilyId('short1', 'uid-attacker-1234'), false);
+
+  // 5. Reject prototype pollution, SVG previews, invalid BLE UUIDs, and non-HTTP URLs
+  const protoPayload = JSON.parse(
+    JSON.stringify({ ...createInitialCapKidData(), extra: 1 }).replace(
+      '"extra":1',
+      '"__proto__":{"polluted":true}',
+    ),
+  );
+  assert.equal(sanitizeSyncPayload(protoPayload), null);
+
+  const baseData = createInitialCapKidData();
+  const poisonedLocal = sanitizeSnapshotForLocalStore({
+    ...baseData,
+    inbox: [
+      {
+        id: 'xss1',
+        type: 'Document',
+        text: 'XSS test',
+        timestamp: '10:00',
+        read: false,
+        mimeType: 'image/svg+xml',
+        filePreviewUrl: 'data:image/svg+xml;base64,PHN2Zz48c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+PC9zdmc+',
+      },
+    ],
+    devices: [
+      {
+        id: 'dev-ssrf',
+        name: 'Metadata',
+        type: 'Wi-Fi',
+        platform: 'Wi-Fi CapKid',
+        connected: false,
+        batteryPct: 100,
+        transport: 'Wi-Fi',
+        addressOrEndpoint: 'http://169.254.169.254/latest/meta-data/',
+      },
+    ],
+  });
+  assert.equal(poisonedLocal.inbox[0].filePreviewUrl, undefined);
+  assert.equal(poisonedLocal.inbox[0].mimeType, undefined);
+  assert.equal(poisonedLocal.devices[0].addressOrEndpoint, undefined);
+
+  assert.equal(sanitizeHttpUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeHttpUrl('data:text/html,<script>alert(1)</script>'), null);
+  assert.equal(sanitizeHttpUrl('https://user:pass@capkid.app'), null);
+  assert.equal(sanitizeHttpUrl('https://capkid.app/install'), 'https://capkid.app/install');
+
+  // 6. Store fail-closed behavior on skipBiometricSetup & child Bluetooth pairing
+  useCapKidStore.setState({
+    pendingProfileId: 'kid1',
+    activeProfileId: null,
+    authStep: 'biometric_setup',
+  });
+  useCapKidStore.getState().skipBiometricSetup();
+  assert.equal(useCapKidStore.getState().authStep, 'welcome');
+  assert.equal(useCapKidStore.getState().activeProfileId, null);
+
+  useCapKidStore.setState({
+    activeProfileId: 'kid1',
+    authStep: 'active',
+  });
+  const kidPairRes = await useCapKidStore.getState().discoverAndPairBluetoothDevice('capkid');
+  assert.equal(kidPairRes.connected, false);
+
+  // 7. Server source checks for hardened session/proxy/artifact guards
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  assert.ok(serverSrc.includes("app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal'])"));
+  assert.ok(serverSrc.includes("req.path.startsWith('/assets/aistudio/')"));
+  assert.ok(serverSrc.includes("caller.role === 'kid' && role !== 'kid'"));
+});
+
+
 
 
 

@@ -519,12 +519,26 @@ export function revokeSessions(params: {
   return revoked;
 }
 
+const RESERVED_FAMILY_IDS = new Set([
+  'famille-capkid-demo',
+  'admin',
+  'administrator',
+  'test',
+  'demo',
+  'default',
+  'public',
+  'root',
+  'system',
+  'null',
+  'undefined',
+]);
+
 export function isFamilyScopeMatched(
   callerFamilyId: string | undefined,
   requestedFamilyId: string,
 ): boolean {
   const clean = requestedFamilyId.trim();
-  if (!clean || clean === 'famille-capkid-demo') {
+  if (!clean || RESERVED_FAMILY_IDS.has(clean.toLowerCase())) {
     return false;
   }
   if (callerFamilyId && callerFamilyId !== clean) {
@@ -543,7 +557,7 @@ export function isStrictPersonalFamilyId(familyId: string, uid: string): boolean
 
 export function canBootstrapPersonalFamilyId(familyId: string, uid: string): boolean {
   const cleanFamily = familyId.trim();
-  if (!cleanFamily || cleanFamily === 'famille-capkid-demo') {
+  if (!cleanFamily || cleanFamily.length < 8 || RESERVED_FAMILY_IDS.has(cleanFamily.toLowerCase())) {
     return false;
   }
   const match = /^famille-([a-zA-Z0-9_-]{12})$/.exec(cleanFamily);

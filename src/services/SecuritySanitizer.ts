@@ -163,7 +163,31 @@ export function sanitizeWifiProbeInput(rawInput: string): {
   };
 }
 
-function hasForbiddenKeysDeep(value: unknown, depth = 0): boolean {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VALID_FAMILY_MODES = new Set(['together', 'alternating']);
+const VALID_CUSTODY_PARENTS = new Set(['Maman', 'Papa']);
+const VALID_SCHOOL_ZONES = new Set(['Zone A', 'Zone B', 'Zone C']);
+const VALID_WATCH_PRIVACY = new Set(['complet', 'discret', 'prive']);
+const VALID_THEMES = new Set(['light', 'dark']);
+
+export function sanitizeHttpUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 500 || /\s/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function hasForbiddenKeysDeep(value: unknown, depth = 0): boolean {
   if (depth > 8 || !value || typeof value !== 'object') return false;
   if (Array.isArray(value)) {
     return value.some((item) => hasForbiddenKeysDeep(item, depth + 1));
@@ -190,10 +214,13 @@ export function sanitizeSyncPayload(payload: unknown): CapKidPersistedData | nul
   if (
     !candidate.parents ||
     typeof candidate.parents !== 'object' ||
+    Array.isArray(candidate.parents) ||
     !candidate.settings ||
     typeof candidate.settings !== 'object' ||
+    Array.isArray(candidate.settings) ||
     !candidate.routines ||
     typeof candidate.routines !== 'object' ||
+    Array.isArray(candidate.routines) ||
     !Array.isArray(candidate.kids) ||
     !Array.isArray(candidate.events) ||
     !Array.isArray(candidate.devices) ||
@@ -201,28 +228,74 @@ export function sanitizeSyncPayload(payload: unknown): CapKidPersistedData | nul
     !Array.isArray(candidate.kidActivities) ||
     !candidate.bleUuids ||
     typeof candidate.bleUuids !== 'object' ||
+    Array.isArray(candidate.bleUuids) ||
     !candidate.buzzerConfig ||
     typeof candidate.buzzerConfig !== 'object' ||
+    Array.isArray(candidate.buzzerConfig) ||
     !candidate.vibConfigs ||
-    typeof candidate.vibConfigs !== 'object'
+    typeof candidate.vibConfigs !== 'object' ||
+    Array.isArray(candidate.vibConfigs)
   ) {
     return null;
   }
 
   const parents = candidate.parents as Record<string, unknown>;
-  if (!parents.maman || !parents.papa) {
+  if (
+    !parents.maman ||
+    typeof parents.maman !== 'object' ||
+    Array.isArray(parents.maman) ||
+    !parents.papa ||
+    typeof parents.papa !== 'object' ||
+    Array.isArray(parents.papa)
+  ) {
     return null;
   }
 
+  const bleRaw = candidate.bleUuids as Record<string, unknown>;
+  for (const key of [
+    'timerService',
+    'timerSetSeconds',
+    'timerControl',
+    'telemetry',
+    'buzzerControl',
+    'braceletService',
+    'hapticTrigger',
+    'buttonAck',
+  ]) {
+    const val = bleRaw[key];
+    if (typeof val !== 'string' || !UUID_RE.test(val.trim())) {
+      return null;
+    }
+  }
+
   const raw = candidate as unknown as CapKidPersistedData;
-  const sanitizedInbox = raw.inbox.map((item) => ({
+
+  const sanitizedSettings = {
+    ...raw.settings,
+    familyId:
+      typeof raw.settings.familyId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.settings.familyId.trim())
+        ? raw.settings.familyId.trim()
+        : 'famille-capkid-demo',
+    familyMode: VALID_FAMILY_MODES.has(raw.settings.familyMode) ? raw.settings.familyMode : 'together',
+    custodyParent: VALID_CUSTODY_PARENTS.has(raw.settings.custodyParent) ? raw.settings.custodyParent : 'Maman',
+    schoolZone: VALID_SCHOOL_ZONES.has(raw.settings.schoolZone) ? raw.settings.schoolZone : 'Zone C',
+    watchPrivacy: VALID_WATCH_PRIVACY.has(raw.settings.watchPrivacy) ? raw.settings.watchPrivacy : 'discret',
+    theme: VALID_THEMES.has(raw.settings.theme) ? raw.settings.theme : 'light',
+  };
+
+  const sanitizedInbox = raw.inbox.slice(0, 200).map((item) => ({
     ...item,
     text: typeof item.text === 'string' ? item.text.slice(0, 500) : '',
     fileName: typeof item.fileName === 'string' ? item.fileName.slice(0, 160) : undefined,
-    filePreviewUrl: isSafeImageDataUrl(item.filePreviewUrl) ? item.filePreviewUrl : undefined,
+    mimeType:
+      typeof item.mimeType === 'string' && ALLOWED_DOC_MIME_TYPES.has(item.mimeType.trim().toLowerCase())
+        ? item.mimeType.trim().toLowerCase()
+        : undefined,
+    filePreviewUrl:
+      !item.vaultDocId && isSafeImageDataUrl(item.filePreviewUrl) ? item.filePreviewUrl : undefined,
   }));
 
-  const sanitizedDevices = raw.devices.map((device) => {
+  const sanitizedDevices = raw.devices.slice(0, 24).map((device) => {
     if (
       device.transport === 'Wi-Fi' &&
       device.addressOrEndpoint &&
@@ -239,15 +312,22 @@ export function sanitizeSyncPayload(payload: unknown): CapKidPersistedData | nul
   });
 
   return {
-    parents: raw.parents,
-    kids: raw.kids,
-    settings: raw.settings,
+    parents: {
+      maman: { ...raw.parents.maman, pin: '' },
+      papa: { ...raw.parents.papa, pin: '' },
+    },
+    kids: raw.kids.slice(0, 12).map((k) => ({ ...k, pin: '' })),
+    settings: sanitizedSettings,
     bleUuids: raw.bleUuids,
     buzzerConfig: raw.buzzerConfig,
     vibConfigs: raw.vibConfigs,
-    events: raw.events,
-    routines: raw.routines,
-    kidActivities: raw.kidActivities,
+    events: raw.events.slice(0, 200),
+    routines: {
+      matin: Array.isArray(raw.routines.matin) ? raw.routines.matin.slice(0, 60) : [],
+      apres_ecole: Array.isArray(raw.routines.apres_ecole) ? raw.routines.apres_ecole.slice(0, 60) : [],
+      soir: Array.isArray(raw.routines.soir) ? raw.routines.soir.slice(0, 60) : [],
+    },
+    kidActivities: raw.kidActivities.slice(0, 200),
     devices: sanitizedDevices,
     inbox: sanitizedInbox,
   };

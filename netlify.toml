@@ -3,6 +3,13 @@
   publish = "dist"
 
 [[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "geolocation=(), camera=(), microphone=()"
+
+[[headers]]
   for = "/sw.js"
   [headers.values]
     Cache-Control = "no-cache, no-store, must-revalidate"
@@ -17,6 +24,12 @@
   [headers.values]
     Content-Type = "application/manifest+json; charset=utf-8"
     Cache-Control = "no-cache"
+
+[[redirects]]
+  from = "/assets/aistudio/*"
+  to = "/404"
+  status = 404
+  force = true
 
 [[redirects]]
   from = "/*"

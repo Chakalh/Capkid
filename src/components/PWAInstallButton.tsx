@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { sanitizeHttpUrl } from '../services/SecuritySanitizer';
 
 interface PWAInstallButtonProps {
   compact?: boolean;
@@ -47,10 +48,15 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
     }
   }, [isApple, isAndroid]);
 
+  const safeTargetUrl = sanitizeHttpUrl(targetUrl);
+
   useEffect(() => {
-    if (!showGuide || !targetUrl.trim()) return;
+    if (!showGuide || !safeTargetUrl) {
+      setQrDataUrl('');
+      return;
+    }
     let cancelled = false;
-    void QRCode.toDataURL(targetUrl.trim(), {
+    void QRCode.toDataURL(safeTargetUrl, {
       width: 176,
       margin: 1,
       color: {
@@ -67,7 +73,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
     return () => {
       cancelled = true;
     };
-  }, [showGuide, targetUrl]);
+  }, [showGuide, safeTargetUrl]);
 
   if (isInstalled) {
     return null;
@@ -82,8 +88,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
   };
 
   const handleCopyUrl = async () => {
+    if (!safeTargetUrl) return;
     try {
-      await navigator.clipboard?.writeText(targetUrl.trim());
+      await navigator.clipboard?.writeText(safeTargetUrl);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 1800);
     } catch {

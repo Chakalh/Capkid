@@ -75,9 +75,11 @@ interface WatchPairingSession {
 }
 
 const MAX_FAMILIES = 500;
+const MAX_FAMILIES_PER_UID = 3;
 const MAX_DEVICES_PER_FAMILY = 8;
 const MAX_WATCH_SESSIONS = 300;
 const MAX_WATCH_SESSIONS_PER_FAMILY = 8;
+const MAX_WATCH_SESSIONS_PER_UID = 8;
 const WATCH_PAIR_TTL_MS = 10 * 60 * 1000;
 const PAIR_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -163,13 +165,21 @@ function loadFirebaseProjectId(): string {
   }
 }
 
+function countOwnedFamilies(uid: string): number {
+  let count = 0;
+  for (const owner of familyOwnerUid.values()) {
+    if (owner === uid) count += 1;
+  }
+  return count;
+}
+
 function bootstrapFamilyWorkspace(familyId: string, uid: string): boolean {
   const existingOwners = familyAuthorizedUids.get(familyId);
   if (!existingOwners) {
     if (!canBootstrapPersonalFamilyId(familyId, uid)) {
       return false;
     }
-    if (familyAuthorizedUids.size >= MAX_FAMILIES) {
+    if (familyAuthorizedUids.size >= MAX_FAMILIES || countOwnedFamilies(uid) >= MAX_FAMILIES_PER_UID) {
       return false;
     }
     familyAuthorizedUids.set(familyId, new Set([uid]));
@@ -185,7 +195,7 @@ function isAuthorizedForFamily(familyId: string, uid: string): boolean {
     if (!isStrictPersonalFamilyId(familyId, uid)) {
       return false;
     }
-    if (familyAuthorizedUids.size >= MAX_FAMILIES) {
+    if (familyAuthorizedUids.size >= MAX_FAMILIES || countOwnedFamilies(uid) >= MAX_FAMILIES_PER_UID) {
       return false;
     }
     familyAuthorizedUids.set(familyId, new Set([uid]));
@@ -255,8 +265,17 @@ async function startServer() {
   const firebaseProjectId = loadFirebaseProjectId();
   const isProduction = process.env.NODE_ENV === 'production';
 
-  app.set('trust proxy', 1);
+  app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
   app.disable('x-powered-by');
+
+  // Block internal AI Studio reference assets from being served over HTTP
+  app.use((req, res, next) => {
+    if (req.path === '/assets/aistudio' || req.path.startsWith('/assets/aistudio/')) {
+      res.status(404).end();
+      return;
+    }
+    next();
+  });
 
   // HTTPS / TLS enforcement + Strict Security Headers
   app.use((req, res, next) => {
@@ -423,6 +442,10 @@ async function startServer() {
       res.status(401).json({ error: caller.reason || 'Authentification requise.' });
       return;
     }
+    if (!caller.emailVerified || caller.role === 'kid') {
+      res.status(403).json({ error: 'Gestion des sessions réservée aux parents vérifiés.' });
+      return;
+    }
     const familyId =
       typeof req.query.familyId === 'string' && req.query.familyId.trim()
         ? req.query.familyId.trim()
@@ -449,6 +472,10 @@ async function startServer() {
       res.status(401).json({ error: caller.reason || 'Authentification requise.' });
       return;
     }
+    if (!caller.emailVerified) {
+      res.status(403).json({ error: 'Adresse e-mail vérifiée requise.' });
+      return;
+    }
     const body = (req.body || {}) as Record<string, unknown>;
     const familyId =
       typeof body.familyId === 'string' && body.familyId.trim()
@@ -463,6 +490,10 @@ async function startServer() {
       !hasFamilyAccess(familyId, caller.uid)
     ) {
       res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    if (caller.role === 'kid' && (all || !sessionId || sessionId !== caller.sessionId)) {
+      res.status(403).json({ error: 'Un profil enfant ne peut révoquer que sa propre session.' });
       return;
     }
 
@@ -561,6 +592,10 @@ async function startServer() {
       !hasFamilyAccess(familyId, caller.uid)
     ) {
       res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    if (caller.role === 'kid' && role !== 'kid') {
+      res.status(403).json({ error: 'Un profil enfant ne peut pas vérifier le code PIN d’un parent.' });
       return;
     }
     if (!checkRateLimit(`pin-verify-acct:${familyId}:${role}`, caller.uid, 12)) {
@@ -837,6 +872,7 @@ async function startServer() {
     res.setHeader('Content-Type', authz.record.mimeType);
     res.setHeader('Content-Disposition', `attachment; filename="${safeHeaderName}"`);
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox");
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Cache-Control', 'no-store');
     res.send(buf);
   });
@@ -1271,6 +1307,20 @@ async function startServer() {
     }
 
     pruneExpiredWatchSessions();
+    const userSessions = Array.from(watchPairingSessions.values()).filter(
+      (s) => s.ownerUid === caller.uid,
+    );
+    if (userSessions.length >= MAX_WATCH_SESSIONS_PER_UID) {
+      const oldestUserWaiting = userSessions
+        .filter((s) => s.status === 'waiting')
+        .sort((a, b) => a.createdAtMs - b.createdAtMs)[0];
+      if (oldestUserWaiting) {
+        watchPairingSessions.delete(oldestUserWaiting.code);
+      } else {
+        res.status(429).json({ error: 'Limite globale de montres actives atteinte pour ce compte.' });
+        return;
+      }
+    }
     const familySessions = Array.from(watchPairingSessions.values()).filter(
       (s) => s.familyId === familyId,
     );
