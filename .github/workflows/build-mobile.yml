@@ -27,7 +27,18 @@ jobs:
       - name: TypeScript check
         run: npm run lint
       - name: Build web bundle
-        run: npm run build
+        env:
+          FIREBASE_APPLET_CONFIG: ${{ secrets.FIREBASE_APPLET_CONFIG }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID }}
+        run: |
+          if [ -n "$FIREBASE_APPLET_CONFIG" ]; then
+            printf '%s' "$FIREBASE_APPLET_CONFIG" > firebase-applet-config.json
+          fi
+          npm run build
       - name: Upload Web PWA artifact
         uses: actions/upload-artifact@v4
         with:
@@ -48,7 +59,17 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
       - name: Install & build web assets
+        env:
+          FIREBASE_APPLET_CONFIG: ${{ secrets.FIREBASE_APPLET_CONFIG }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID }}
         run: |
+          if [ -n "$FIREBASE_APPLET_CONFIG" ]; then
+            printf '%s' "$FIREBASE_APPLET_CONFIG" > firebase-applet-config.json
+          fi
           npm install --no-audit --no-fund
           npm run build
       - name: Add Capacitor Android project
@@ -78,7 +99,17 @@ jobs:
         with:
           node-version: '22'
       - name: Install & build web assets
+        env:
+          FIREBASE_APPLET_CONFIG: ${{ secrets.FIREBASE_APPLET_CONFIG }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID }}
         run: |
+          if [ -n "$FIREBASE_APPLET_CONFIG" ]; then
+            printf '%s' "$FIREBASE_APPLET_CONFIG" > firebase-applet-config.json
+          fi
           npm install --no-audit --no-fund
           npm run build
       - name: Add Capacitor Apple iOS project

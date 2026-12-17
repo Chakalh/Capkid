@@ -56,6 +56,9 @@ async function persistParentLinkInFirestore(
   providerId: 'google.com' | 'apple.com',
   requestedFamilyId: string,
 ): Promise<FederatedAuthResult> {
+  if (!db) {
+    throw new Error('Configuration Firebase manquante (VITE_FIREBASE_* ou firebase-applet-config.json).');
+  }
   const user = credential.user;
   const email = user.email || `${user.uid}@privaterelay.appleid.com`;
   const displayName = user.displayName || (role === 'maman' ? 'Maman' : 'Papa');
@@ -112,6 +115,9 @@ async function persistParentLinkInFirestore(
 
 export const FirebaseAuthService = {
   async signInParentWithGoogle(role: ParentRole, familyId = 'famille-capkid-demo'): Promise<FederatedAuthResult> {
+    if (!auth) {
+      throw new Error('Configuration Firebase manquante (VITE_FIREBASE_* ou firebase-applet-config.json).');
+    }
     const provider = new GoogleAuthProvider();
     provider.addScope('email');
     provider.addScope('profile');
@@ -126,6 +132,9 @@ export const FirebaseAuthService = {
   },
 
   async signInParentWithApple(role: ParentRole, familyId = 'famille-capkid-demo'): Promise<FederatedAuthResult> {
+    if (!auth) {
+      throw new Error('Configuration Firebase manquante (VITE_FIREBASE_* ou firebase-applet-config.json).');
+    }
     const provider = new FirebaseOAuthProvider('apple.com');
     provider.addScope('email');
     provider.addScope('name');
@@ -140,6 +149,7 @@ export const FirebaseAuthService = {
   },
 
   async signOutSession(): Promise<void> {
+    if (!auth) return;
     try {
       await signOut(auth);
     } catch {

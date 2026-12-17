@@ -56,8 +56,8 @@ export class FirestoreSyncManager {
     familyId: string,
     data: CapKidPersistedData,
   ): Promise<{ ok: boolean; resolvedFamilyId: string }> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified) {
+    const user = auth?.currentUser;
+    if (!db || !user || !user.emailVerified) {
       return { ok: false, resolvedFamilyId: familyId };
     }
 
@@ -99,8 +99,8 @@ export class FirestoreSyncManager {
 
   subscribe(familyId: string, callbacks: CloudSyncCallbacks): void {
     this.unsubscribe();
-    const user = auth.currentUser;
-    if (!user) return;
+    const user = auth?.currentUser;
+    if (!db || !user) return;
 
     const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     this.activeFamilyId = cleanFamilyId;
@@ -209,8 +209,8 @@ export class FirestoreSyncManager {
   }
 
   async pushAllLocalData(familyId: string, data: CapKidPersistedData): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified) return;
+    const user = auth?.currentUser;
+    if (!db || !user || !user.emailVerified) return;
     const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
 
     const tasks: Promise<void>[] = [];
@@ -229,8 +229,8 @@ export class FirestoreSyncManager {
   }
 
   async updateSettings(familyId: string, settings: FamilySettings): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified || !this.activeFamilyId) return;
+    const user = auth?.currentUser;
+    if (!db || !user || !user.emailVerified || !this.activeFamilyId) return;
     const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}`;
     try {
@@ -247,8 +247,8 @@ export class FirestoreSyncManager {
   }
 
   async upsertEvent(familyId: string, ev: CalendarEvent): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified) return;
+    const user = auth?.currentUser;
+    if (!db || !user || !user.emailVerified) return;
     const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/events/${ev.id}`;
     const docRef = doc(db, 'families', cleanFamilyId, 'events', ev.id);
@@ -281,8 +281,8 @@ export class FirestoreSyncManager {
   }
 
   async removeEvent(familyId: string, eventId: string): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified) return;
+    const user = auth?.currentUser;
+    if (!db || !user || !user.emailVerified) return;
     const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/events/${eventId}`;
     try {
@@ -294,8 +294,8 @@ export class FirestoreSyncManager {
   }
 
   async upsertRoutineStep(familyId: string, step: RoutineStep): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified) return;
+    const user = auth?.currentUser;
+    if (!db || !user || !user.emailVerified) return;
     const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/routines/${step.id}`;
     const docRef = doc(db, 'families', cleanFamilyId, 'routines', step.id);
@@ -339,8 +339,8 @@ export class FirestoreSyncManager {
   }
 
   async removeRoutineStep(familyId: string, stepId: string): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified) return;
+    const user = auth?.currentUser;
+    if (!db || !user || !user.emailVerified) return;
     const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/routines/${stepId}`;
     try {
@@ -352,8 +352,8 @@ export class FirestoreSyncManager {
   }
 
   async upsertInboxItem(familyId: string, item: ChildInboxItem): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified) return;
+    const user = auth?.currentUser;
+    if (!db || !user || !user.emailVerified) return;
     const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/inbox/${item.id}`;
     const docRef = doc(db, 'families', cleanFamilyId, 'inbox', item.id);
@@ -392,8 +392,8 @@ export class FirestoreSyncManager {
   }
 
   async removeInboxItem(familyId: string, itemId: string): Promise<void> {
-    const user = auth.currentUser;
-    if (!user || !user.emailVerified) return;
+    const user = auth?.currentUser;
+    if (!db || !user || !user.emailVerified) return;
     const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     const path = `families/${cleanFamilyId}/inbox/${itemId}`;
     try {
@@ -405,8 +405,8 @@ export class FirestoreSyncManager {
   }
 
   async deleteFamilyCloudData(familyId: string): Promise<void> {
-    const user = auth.currentUser;
-    if (!user) return;
+    const user = auth?.currentUser;
+    if (!db || !user) return;
     const cleanFamilyId = this.resolveFamilyId(familyId, user.uid);
     this.unsubscribe();
 

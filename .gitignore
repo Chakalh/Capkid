@@ -12,4 +12,5 @@ build-ios/
 *.apk
 *.ipa
 .private-vault/
+firebase-applet-config.json
 

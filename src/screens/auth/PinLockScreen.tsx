@@ -6,6 +6,7 @@ import {
   HARD_LOCK_TOTAL_FAILURES,
   MAX_PARENT_PIN_ATTEMPTS,
 } from '../../services/AuthService';
+import { firebaseProjectId } from '../../services/firebase';
 import { useCapKidStore } from '../../store/useCapKidStore';
 
 export const PinLockScreen: React.FC = () => {
@@ -136,9 +137,9 @@ export const PinLockScreen: React.FC = () => {
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                   <span>{oauthError}</span>
                 </div>
-                {oauthError.includes('Authorized domains') && (
+                {oauthError.includes('Authorized domains') && firebaseProjectId && (
                   <a
-                    href="https://console.firebase.google.com/project/gen-lang-client-0553751297/authentication/settings"
+                    href={`https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex min-h-[34px] items-center rounded-lg bg-red-700 hover:bg-red-800 px-3 text-[11px] font-bold text-white transition-colors"

@@ -205,7 +205,7 @@ function isValidStoredRefreshBundle(raw: unknown): raw is StoredRefreshBundle {
 
 async function readBundleFromKeystore(): Promise<StoredRefreshBundle | null> {
   if (memoryBundle && isValidStoredRefreshBundle(memoryBundle)) {
-    const activeUid = auth.currentUser?.uid;
+    const activeUid = auth?.currentUser?.uid;
     if (!activeUid || memoryBundle.uid === activeUid) {
       return memoryBundle;
     }
@@ -213,7 +213,7 @@ async function readBundleFromKeystore(): Promise<StoredRefreshBundle | null> {
     memorySessionId = null;
   }
 
-  const activeUid = auth.currentUser?.uid;
+  const activeUid = auth?.currentUser?.uid;
   const native = getNativeSecureStorage();
   if (native) {
     try {
@@ -285,7 +285,7 @@ export const SecureVaultService = {
     familyId: string,
     role: 'maman' | 'papa' | 'kid',
   ): Promise<boolean> {
-    const user = auth.currentUser;
+    const user = auth?.currentUser;
     if (!user || !familyId || familyId === 'famille-capkid-demo') return false;
 
     try {
@@ -376,7 +376,7 @@ export const SecureVaultService = {
     if (refreshed) {
       return `Bearer ${refreshed}`;
     }
-    const user = auth.currentUser;
+    const user = auth?.currentUser;
     if (user) {
       try {
         const fbToken = await user.getIdToken();
@@ -398,7 +398,7 @@ export const SecureVaultService = {
       return { ok: true };
     }
     if (!bearer) {
-      if (auth.currentUser || (await this.hasStoredRefreshSession())) {
+      if (auth?.currentUser || (await this.hasStoredRefreshSession())) {
         return {
           ok: false,
           error: 'Session expirée ou révoquée : reconnectez-vous avec Google ou Apple.',
@@ -439,7 +439,7 @@ export const SecureVaultService = {
     const hadSession = Boolean(memorySessionId || memoryBundle || (await this.hasStoredRefreshSession()));
     const bearer = await this.getValidBearerHeader();
     if (!bearer) {
-      if (hadSession || auth.currentUser) {
+      if (hadSession || auth?.currentUser) {
         return {
           handledByServer: true,
           ok: false,

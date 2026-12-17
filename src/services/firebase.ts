@@ -1,12 +1,65 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { getAuth, type Auth } from 'firebase/auth';
+import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
 
-const app = initializeApp(firebaseConfig);
+interface FirebaseAppletConfig {
+  projectId: string;
+  appId: string;
+  apiKey: string;
+  authDomain: string;
+  firestoreDatabaseId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  measurementId?: string;
+  oAuthClientId?: string;
+  recaptchaSiteKey?: string;
+}
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+const configModules =
+  typeof import.meta.glob === 'function'
+    ? import.meta.glob<{ default?: Partial<FirebaseAppletConfig> } & Partial<FirebaseAppletConfig>>(
+        '/firebase-applet-config.json',
+        { eager: true },
+      )
+    : {};
+
+const fileConfigRaw = Object.values(configModules)[0];
+const fileConfig: Partial<FirebaseAppletConfig> = fileConfigRaw?.default ?? fileConfigRaw ?? {};
+const viteEnv = (
+  typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {}
+) as Record<string, string | undefined>;
+
+const firebaseConfig: FirebaseAppletConfig = {
+  projectId: (viteEnv.VITE_FIREBASE_PROJECT_ID || fileConfig.projectId || '').trim(),
+  appId: (viteEnv.VITE_FIREBASE_APP_ID || fileConfig.appId || '').trim(),
+  apiKey: (viteEnv.VITE_FIREBASE_API_KEY || fileConfig.apiKey || '').trim(),
+  authDomain: (viteEnv.VITE_FIREBASE_AUTH_DOMAIN || fileConfig.authDomain || '').trim(),
+  firestoreDatabaseId: (viteEnv.VITE_FIREBASE_DATABASE_ID || fileConfig.firestoreDatabaseId || '').trim(),
+  storageBucket: (viteEnv.VITE_FIREBASE_STORAGE_BUCKET || fileConfig.storageBucket || '').trim(),
+  messagingSenderId: (viteEnv.VITE_FIREBASE_MESSAGING_SENDER_ID || fileConfig.messagingSenderId || '').trim(),
+  measurementId: (viteEnv.VITE_FIREBASE_MEASUREMENT_ID || fileConfig.measurementId || '').trim(),
+  oAuthClientId: (viteEnv.VITE_FIREBASE_OAUTH_CLIENT_ID || fileConfig.oAuthClientId || '').trim(),
+  recaptchaSiteKey: (viteEnv.VITE_FIREBASE_RECAPTCHA_SITE_KEY || fileConfig.recaptchaSiteKey || '').trim(),
+};
+
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId,
+);
+
+let app: FirebaseApp | null = null;
+let dbInstance: Firestore | null = null;
+let authInstance: Auth | null = null;
+
+if (isFirebaseConfigured) {
+  app = initializeApp(firebaseConfig);
+  dbInstance = firebaseConfig.firestoreDatabaseId
+    ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+    : getFirestore(app);
+  authInstance = getAuth(app);
+}
+
+export const db: Firestore | null = dbInstance;
+export const auth: Auth | null = authInstance;
 export const firebaseProjectId = firebaseConfig.projectId;
 
 export enum OperationType {
@@ -43,13 +96,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        auth?.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -62,14 +115,14 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
-  if (typeof window === 'undefined' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+  if (!db || typeof window === 'undefined' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
     return;
   }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Firebase Firestore semble hors ligne. Vérifiez firebase-applet-config.json.');
+      console.error('Firebase Firestore semble hors ligne. Vérifiez votre configuration Firebase.');
     }
   }
 }
